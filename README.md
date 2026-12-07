@@ -8,7 +8,7 @@
 
 项目基线见 [AGENTS.md](AGENTS.md)。旧 PRD、spec、决策、交接文档、验收清单和范围裁剪草案已删除。
 
-本次开发在 `codex/rewrite-from-upstream` 分支进行，`main` 保留在 `114ce76` 作为重写前的存档。
+本次重写在 `main` 继续开发，已接入 `codex/rewrite-from-upstream` 的清理结果。旧主线保存在 `codex/archive-main-2026-12-07`（`114ce76`）。
 
 ## 保留的上游记录
 
