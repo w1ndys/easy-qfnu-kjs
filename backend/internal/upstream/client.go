@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
-	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,53 +18,6 @@ import (
 
 type Solver interface {
 	Solve(context.Context, []byte) (string, error)
-}
-
-// CommandSolver runs a fixed executable without a shell: JPEG stdin, answer stdout.
-type CommandSolver struct {
-	Path    string
-	Timeout time.Duration
-}
-
-func (s CommandSolver) Solve(ctx context.Context, image []byte) (string, error) {
-	if s.Path == "" {
-		return "", &Error{Kind: OCRUnavailable, Operation: "ocr"}
-	}
-	ctx, cancel := context.WithTimeout(ctx, s.Timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, s.Path)
-	cmd.WaitDelay = 2 * time.Second
-	// Forward only OCR configuration and basic process runtime settings.
-	// In particular, never give the OCR process the school or database credentials.
-	cmd.Env = ocrEnvironment()
-	cmd.Stdin = bytes.NewReader(image)
-	out := &limitedBuffer{limit: 1024}
-	cmd.Stdout = out
-	cmd.Stderr = io.Discard
-	if err := cmd.Run(); err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() == 3 {
-			return "", &Error{Kind: CaptchaUnreadable, Operation: "ocr"}
-		}
-		return "", &Error{Kind: OCRUnavailable, Operation: "ocr"}
-	}
-	text := strings.TrimSpace(out.String())
-	if len(text) < 1 || len(text) > 16 || strings.ContainsAny(text, " \t\r\n") {
-		return "", &Error{Kind: OCRUnavailable, Operation: "ocr"}
-	}
-	return text, nil
-}
-
-type limitedBuffer struct {
-	bytes.Buffer
-	limit int
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > b.limit {
-		return 0, fmt.Errorf("output limit")
-	}
-	return b.Buffer.Write(p)
 }
 
 type Stats struct {
@@ -410,20 +361,4 @@ func (c *Client) Details(ctx context.Context, m Matrix, room string, b Block) ([
 		return nil, e
 	}
 	return ParseDetails(data)
-}
-
-func ocrEnvironment() []string {
-	var env []string
-	for _, entry := range os.Environ() {
-		key, _, _ := strings.Cut(entry, "=")
-		switch key {
-		case "PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "SYSTEMROOT":
-			env = append(env, entry)
-		default:
-			if strings.HasPrefix(key, "OCR_") {
-				env = append(env, entry)
-			}
-		}
-	}
-	return env
 }

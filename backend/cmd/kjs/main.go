@@ -70,7 +70,11 @@ func run() error {
 		}
 	}
 	service := &syncer.Service{Store: s, Config: syncer.Config{Buildings: c.Buildings, AllowPartial: c.AllowPartial, Retention: c.Retention}, NewSource: func() (upstream.Source, error) {
-		return upstream.NewClient(upstream.ClientConfig{BaseURL: c.UpstreamURL, Username: c.Username, Password: c.Password, Interval: c.Interval, Timeout: c.RequestTimeout, RecoveryLimit: 3, Solver: upstream.CommandSolver{Path: c.OCRCommand, Timeout: c.OCRTimeout}})
+		solver, err := c.OCRSolver()
+		if err != nil {
+			return nil, err
+		}
+		return upstream.NewClient(upstream.ClientConfig{BaseURL: c.UpstreamURL, Username: c.Username, Password: c.Password, Interval: c.Interval, Timeout: c.RequestTimeout, RecoveryLimit: 3, Solver: solver})
 	}}
 	if cmd == "sync" {
 		if len(args) < 2 {

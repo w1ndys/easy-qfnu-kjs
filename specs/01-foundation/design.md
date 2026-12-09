@@ -8,7 +8,7 @@
 - `backend/internal/store/migrations`：只增不改已执行的 SQL 迁移；记录版本及校验值，迁移锁避免两个进程同时执行。
 - `frontend/src`：应用路由、主题、API 基础层、页面和测试；单一 React 工程，按路由懒加载后续页面。
 - `deploy/compose.dev.yaml`：仅本地 PostgreSQL 开发服务；生产编排由 08 负责。
-- 开发检查采用根 `Makefile` 与包管理器脚本，具体目标集中维护；前端使用 pnpm，实际版本写入 `packageManager`，提交 pnpm 锁文件。此为本 spec 的新实施选择。
+- 开发检查采用根 `Taskfile.yml` 与包管理器脚本，具体目标集中维护；前端使用 pnpm，实际版本写入 `packageManager`，提交 pnpm 锁文件。此为本 spec 的新实施选择。
 
 ## 配置与启动
 

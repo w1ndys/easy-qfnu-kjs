@@ -19,7 +19,7 @@
 
 ## 本地启动
 
-需要 Go 和 PostgreSQL。Docker 可用时用 `make dev-db` 启动独立的本地开发数据库；编排文件内密码仅供本机开发，端口绑定 127.0.0.1。
+需要 Go、PostgreSQL 和 [Go Task](https://taskfile.dev/installation/)。Docker 可用时用 `task dev-db` 启动独立的本地开发数据库；编排文件内密码仅供本机开发，端口绑定 127.0.0.1。
 
 ```sh
 cp .env.example .env
@@ -27,7 +27,7 @@ cp .env.example .env
 set -a
 . ./.env
 set +a
-make build
+task build
 ./backend/bin/kjs migrate
 ./backend/bin/kjs serve
 ```
@@ -52,11 +52,11 @@ curl http://127.0.0.1:8080/readyz
 | `HTTP_ADDR` | `127.0.0.1:8080` |
 | `UPSTREAM_URL` | `http://zhjw.qfnu.edu.cn` |
 | `JW_USERNAME` / `JW_PASSWORD` | 同步必填，不通过命令行传密码 |
-| `OCR_COMMAND` | 同步必填，可执行文件的路径；协议见下文 |
+| `OCR_BASE_URL` | 同步必填。填写 ddddocr-fastapi 服务的 Base URL，例如 `http://127.0.0.1:8000` |
 | `SYNC_BUILDINGS` | 可选，逗号分隔的精确楼名或楼编号，如 `格物楼`。为空时同步上游目录的全部楼 |
 | `UPSTREAM_INTERVAL` | `1s`，单并发，全局请求启动间隔；包括登录、验证码、重试、恢复与重定向 |
 | `UPSTREAM_TIMEOUT` | `30s`，单个 HTTP 请求超时 |
-| `OCR_TIMEOUT` | `15s`，识别进程超时 |
+| `OCR_TIMEOUT` | `15s`，单次 OCR 调用超时 |
 | `SYNC_TIMEOUT` | `24h`，每轮最大运行时长，可调整；不是已测得的全量耗时保证 |
 | `SYNC_ENABLED` | `false`；单次维护命令不受此开关限制 |
 | `SYNC_CRON` | `0 3 * * *`，Asia/Shanghai；开启后等下一次计划，不在启动时立即全量 |
@@ -65,22 +65,15 @@ curl http://127.0.0.1:8080/readyz
 
 限定楼不存在或匹配多处时整轮失败，避免误采其他楼。房间使用“来源校区 + 来源楼 + 上游房号”身份，不按名称合并或擅自跨校区去重。保留所有返回房间，不按办公室/实验室名称过滤。遇到尚无实测结构的零房间矩阵时保守失败，不用猜测的空结果清空本地数据。
 
-### 配置 ddddocr
+### 配置独立 OCR 服务
 
-在仓库根目录用 Python 3.12 安装识别依赖。在运行后端的同一终端激活环境。
+运行 [ddddocr-fastapi](https://github.com/sml2h3/ddddocr-fastapi) 后，将 `OCR_BASE_URL` 设为后端能访问的地址。Go 服务跑在宿主机时可填 `http://127.0.0.1:8000`（端口由 OCR 容器映射）。两个容器在同一 Docker 网络时可填 `http://ocr:8000`，其中 `ocr` 是服务名。后端自动追加 `/ocr`，上传 Base64 图片表单并读取 JSON 的 `data`。OCR 请求只携带验证码图片。
 
-```sh
-python3 -m venv .local/ocr
-. .local/ocr/bin/activate
-python -m pip install -r backend/ocr/requirements.txt
-export OCR_COMMAND="$PWD/backend/ocr/captcha.py"
-```
-
-适配器通过标准输入读取教务 JPEG，用 ddddocr 在本地识别，标准输出只返回四位英文字母或数字。两个识别模型都无法得到有效格式时返回退出码 3，Go 客户端共享每轮三次验证码尝试的上限并换一张图重试。Go 进程直接启动适配器，限制执行时间和输出长度，只传递 `OCR_*` 与基础运行环境。教务账号、Cookie、数据库连接和验证码图片均不会写入日志，识别程序不会收到账号、Cookie 或数据库连接。部署时可用 `OCR_COMMAND` 指向其他遵守相同输入输出协议的可执行文件。
+管理端上线后，OCR Base URL、同步范围、定时和频率应优先在 WebUI 配置。现阶段通过环境变量配置。详见 [管理端需求](../specs/06-admin/requirements.md)。
 
 ### 维护命令
 
-先配置账号和可用 OCR。只运行格物楼时，指定 `SYNC_BUILDINGS=格物楼`。
+先配置账号和 `OCR_BASE_URL`。只运行格物楼时，指定 `SYNC_BUILDINGS=格物楼`。
 
 ```sh
 ./backend/bin/kjs sync once
@@ -105,10 +98,10 @@ SQL 位于 `backend/internal/store/migrations/001_sync.sql`。运行、快照、
 ## 验证
 
 ```sh
-make check
-make test
+task check
+task test
 # 显式指向可创建/删除隔离测试 schema 的专用测试 PostgreSQL：
-TEST_DATABASE_URL='postgres://<test-user>@127.0.0.1:<port>/<test-db>?sslmode=disable' make integration
+TEST_DATABASE_URL='postgres://<test-user>@127.0.0.1:<port>/<test-db>?sslmode=disable' task integration
 ```
 
 集成测试仅创建随机 `kjs_test_*` schema，完成后删除该 schema；不重置 public、不重建指定数据库。缺少 `TEST_DATABASE_URL` 时明确 skip，不能当作数据库验收通过。
@@ -120,7 +113,7 @@ TEST_DATABASE_URL='postgres://<test-user>@127.0.0.1:<port>/<test-db>?sslmode=dis
 ### 本轮执行结果（2026-12-08）
 
 - `TEST_DATABASE_URL=<独立临时 PostgreSQL> go test -timeout=40s -race ./...`：通过，数据库集成实际运行。
-- `go vet ./...`、`make build`：通过。
+- `go vet ./...` 和后端构建通过（当时使用 `make build`，现已迁移为 `task build`）。
 - 编译后二进制 `migrate`/`sync status`：在空的独立数据库通过，状态为无当前快照、无运行记录。
 - 启动服务时 `healthz/readyz` 为 200/200；停止该临时数据库后为 200/503；SIGTERM 正常退出，退出码 0。
 - Docker daemon 本轮不可用，使用独立临时 PostgreSQL 18.7 实例验证；未执行 Docker Compose 编排或生产交付验收。测试进程结束后临时数据库已停止并清理。

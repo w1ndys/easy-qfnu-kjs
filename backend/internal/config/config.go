@@ -6,21 +6,20 @@ import (
 	"github.com/robfig/cron/v3"
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/upstream"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 )
 
 type Config struct {
-	DatabaseURL, HTTPAddr, UpstreamURL, Username, Password, OCRCommand, Cron string
+	DatabaseURL, HTTPAddr, UpstreamURL, Username, Password, OCRBaseURL, Cron string
 	Buildings                                                                []string
 	Enabled, AllowPartial                                                    bool
 	Interval, RequestTimeout, OCRTimeout, RunTimeout, Retention              time.Duration
 }
 
 func Load() (Config, error) {
-	c := Config{DatabaseURL: os.Getenv("DATABASE_URL"), HTTPAddr: env("HTTP_ADDR", "127.0.0.1:8080"), UpstreamURL: env("UPSTREAM_URL", "http://zhjw.qfnu.edu.cn"), Username: os.Getenv("JW_USERNAME"), Password: os.Getenv("JW_PASSWORD"), OCRCommand: os.Getenv("OCR_COMMAND"), Cron: env("SYNC_CRON", "0 3 * * *"), Buildings: list(os.Getenv("SYNC_BUILDINGS"))}
+	c := Config{DatabaseURL: os.Getenv("DATABASE_URL"), HTTPAddr: env("HTTP_ADDR", "127.0.0.1:8080"), UpstreamURL: env("UPSTREAM_URL", "http://zhjw.qfnu.edu.cn"), Username: os.Getenv("JW_USERNAME"), Password: os.Getenv("JW_PASSWORD"), OCRBaseURL: strings.TrimSpace(os.Getenv("OCR_BASE_URL")), Cron: env("SYNC_CRON", "0 3 * * *"), Buildings: list(os.Getenv("SYNC_BUILDINGS"))}
 	if c.DatabaseURL == "" {
 		return c, errors.New("DATABASE_URL required")
 	}
@@ -61,15 +60,20 @@ func (c Config) ValidateSync() error {
 	if c.Username == "" || c.Password == "" {
 		return errors.New("JW_USERNAME and JW_PASSWORD required")
 	}
-	if c.OCRCommand == "" {
-		return errors.New("OCR_COMMAND required: JPEG stdin, text stdout")
+	if _, err := c.OCRSolver(); err != nil {
+		return err
 	}
-	if _, e := exec.LookPath(c.OCRCommand); e != nil {
-		return errors.New("OCR_COMMAND executable unavailable")
-	}
-	_, e := upstream.NewClient(upstream.ClientConfig{BaseURL: c.UpstreamURL, Interval: c.Interval, Timeout: c.RequestTimeout, RecoveryLimit: 3})
-	return e
+	_, err := upstream.NewClient(upstream.ClientConfig{BaseURL: c.UpstreamURL, Interval: c.Interval, Timeout: c.RequestTimeout, RecoveryLimit: 3})
+	return err
 }
+
+func (c Config) OCRSolver() (upstream.Solver, error) {
+	if c.OCRBaseURL == "" {
+		return nil, errors.New("OCR_BASE_URL required")
+	}
+	return upstream.NewHTTPSolver(c.OCRBaseURL, c.OCRTimeout)
+}
+
 func env(k, d string) string {
 	if v, ok := os.LookupEnv(k); ok {
 		return v

@@ -1,0 +1,36 @@
+version: '3'
+
+tasks:
+  check:
+    desc: Run backend tests, vet, and build checks
+    dir: backend
+    cmds:
+      - go test ./...
+      - go vet ./...
+      - go build ./...
+
+  test:
+    desc: Run backend tests with the race detector
+    dir: backend
+    cmds:
+      - go test -race ./...
+
+  integration:
+    desc: Run sync integration tests against the designated test database
+    dir: backend
+    preconditions:
+      - sh: 'test -n "$TEST_DATABASE_URL"'
+        msg: TEST_DATABASE_URL required
+    cmds:
+      - go test -race -count=1 ./internal/syncer
+
+  build:
+    desc: Build the kjs binary
+    dir: backend
+    cmds:
+      - go build -o bin/kjs ./cmd/kjs
+
+  dev-db:
+    desc: Start the development PostgreSQL container
+    cmds:
+      - docker compose -f deploy/compose.dev.yaml up -d
