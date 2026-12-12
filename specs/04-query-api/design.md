@@ -9,7 +9,19 @@
 - 成功返回 `{"data":...,"meta":{"snapshot_id":"...","request_id":"..."}}`。没有已发布数据时可省略 `snapshot_id`。分页字段 `items`、`page`、`page_size`、`total` 放在 `data` 中。
 - 失败返回 `{"error":{"code":"...","message":"..."},"meta":{"request_id":"..."}}`。`code` 表达具体业务原因，`message` 提供脱敏说明。
 
-HTTP 分类：400 参数非法、404 房间或格不存在、409 无已发布数据、410 指定快照已过保留期、422 日期不覆盖或块码不适用、429 限流、503 存储暂不可用。错误 code 稳定，例如 `invalid_argument`、`no_published_data`、`snapshot_expired`、`date_out_of_coverage`、`invalid_block`。未识别编号先做语法校验；语法有效但不存在的 snapshot 统一返回 410 和刷新提示，不泄露内部历史。
+通用响应由 `backend/internal/api` 提供。每次响应生成一个 UUID v4 作为 `request_id`。错误说明取自固定文案，未知错误码和成功数据编码失败统一返回 500，不暴露内部错误。存活与就绪探针继续使用原有格式。
+
+| HTTP | 错误码 | 含义 |
+|---|---|---|
+| 400 | `invalid_argument` | 参数非法，包括编号格式错误 |
+| 404 | `not_found` | 房间或格不存在 |
+| 409 | `no_published_data` | 无已发布数据 |
+| 410 | `snapshot_expired` | 快照编号格式有效但已过期或不存在，提示刷新 |
+| 422 | `date_out_of_coverage` | 日期不在覆盖范围 |
+| 422 | `invalid_block` | 块码不适用于该日期 |
+| 429 | `rate_limited` | 请求过于频繁 |
+| 500 | `internal_error` | 服务内部错误 |
+| 503 | `storage_unavailable` | 存储暂不可用 |
 
 没有已发布快照时只有 context 返回 200 且 has_data=false，其他业务端点返回 409。ready 探针不要求已有业务数据。
 

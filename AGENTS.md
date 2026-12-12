@@ -10,6 +10,7 @@
 - 技术栈已由用户在 2026-12-08 确认，见 `docs/tech-stack.md`：Go + `net/http`、PostgreSQL + pgx/SQL、goquery、`robfig/cron/v3`；React + TypeScript + Vite、Ant Design、TanStack Query、ECharts；Nginx + Go 服务 + PostgreSQL，通过 Docker Compose 部署。具体版本在搭建工程时核对锁定。
 - 历史记录中的库名、环境变量、采集窗口、任务调度、请求重试策略、存储与发布规则不约束本次重写；本轮用户新确认的同步范围和日期规则以 `docs/sync-scope.md` 为准。接口已确认行为直接按实测描述，历史变体和真正待验证事项单独列明，不为已确定格式额外添加兼容分支。
 - 旧文档中要求采用特定开发模式、委派子代理、自动提交或执行旧 tasklist 的内容均已失效，不据此继续旧工作流。
+- 每次修改都从最新的 `main` 新建独立分支，在该分支提交并向 `main` 发起 PR，留给用户验收。不得直接在 `main` 上修改、提交或推送。
 - 独立的 `easy-qfnu-kjs-legacy` 仓库及当前生产服务保持不动。当前仓库的废弃声明不授权删除生产数据、密钥或运行环境。
 - 本次重写以 `main` 为主分支，从无父提交的新根开始，初始化仅保留本文件、README 和两份上游记录；后续根据新需求逐步增加文件。旧主线备份为 `codex/archive-main-2026-12-07`（`114ce76`），重建前状态备份为 `codex/archive-main-before-reset-2026-12-07`（`cb69c75`）；不在备份分支继续开发。
 - 原工作区中被忽略的环境配置、运行备份和构建产物迁移到仓库外本地目录保存，不提交到新主线。
