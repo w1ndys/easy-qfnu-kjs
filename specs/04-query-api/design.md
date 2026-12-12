@@ -4,8 +4,10 @@
 
 路径前缀 `/api/v1`，字段采用 snake_case，UUID 作为 opaque 编号，业务日期为 `YYYY-MM-DD`，时间戳为 RFC3339 带时区（统一输出 UTC）。
 
-成功：`{"data":...,"meta":{"snapshot_id":"...","request_id":"..."}}`。
-失败：`{"error":{"code":"...","message":"..."},"meta":{"request_id":"..."}}`。错误消息固定脱敏，不输出内部 error 字符串。分页 data 包含 `items`、`page`、`page_size`、`total`。
+已确认业务 API 使用以下 JSON 响应格式，并用 HTTP 状态码表达请求结果。
+
+- 成功返回 `{"data":...,"meta":{"snapshot_id":"...","request_id":"..."}}`。没有已发布数据时可省略 `snapshot_id`。分页字段 `items`、`page`、`page_size`、`total` 放在 `data` 中。
+- 失败返回 `{"error":{"code":"...","message":"..."},"meta":{"request_id":"..."}}`。`code` 表达具体业务原因，`message` 提供脱敏说明。
 
 HTTP 分类：400 参数非法、404 房间或格不存在、409 无已发布数据、410 指定快照已过保留期、422 日期不覆盖或块码不适用、429 限流、503 存储暂不可用。错误 code 稳定，例如 `invalid_argument`、`no_published_data`、`snapshot_expired`、`date_out_of_coverage`、`invalid_block`。未识别编号先做语法校验；语法有效但不存在的 snapshot 统一返回 410 和刷新提示，不泄露内部历史。
 
