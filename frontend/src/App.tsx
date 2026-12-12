@@ -1,0 +1,199 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert, Button, Card, Col, DatePicker, Empty, Flex, Form, Row, Select, Spin, Typography } from 'antd'
+import dayjs from 'dayjs'
+import { useId, useState } from 'react'
+import { APIError, readCatalog, readContext, readRooms, type Catalog, type Selection } from './api'
+
+const { Paragraph, Text, Title } = Typography
+const dateFormat = 'YYYY-MM-DD'
+
+function shanghaiToday() {
+  const parts = new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date())
+  const part = (type: string) => parts.find((item) => item.type === type)?.value
+  return `${part('year')}-${part('month')}-${part('day')}`
+}
+
+function ErrorNotice({ error, onRetry, reload }: { error: Error; onRetry: () => void; reload: () => void }) {
+  const needsNewSnapshot = error instanceof APIError && (error.status === 410 || error.status === 409)
+  return <Alert showIcon type="error" title="读取数据失败"
+    description={error instanceof APIError ? error.message : '请检查服务连接后重试。'}
+    action={<Button onClick={needsNewSnapshot ? reload : onRetry}>{needsNewSnapshot ? '刷新数据' : '重试'}</Button>} />
+}
+
+export function App() {
+  const client = useQueryClient()
+  const [revision, setRevision] = useState(0)
+  const context = useQuery({ queryKey: ['context', revision], queryFn: ({ signal }) => readContext(signal) })
+  function reload() {
+    client.removeQueries({ queryKey: ['context', revision] })
+    client.removeQueries({ queryKey: ['catalog'] })
+    setRevision((value) => value + 1)
+  }
+
+  return (
+    <main className="page">
+      <header className="intro">
+        <Text className="university" strong>曲阜师范大学</Text>
+        <Title className="page-title">空教室查询</Title>
+        <Text type="secondary">按教学楼、日期和大节查看空闲教室。</Text>
+      </header>
+      {context.isPending && <LoadingCard>正在读取数据</LoadingCard>}
+      {context.isError && <ErrorNotice error={context.error} onRetry={() => void context.refetch()} reload={reload} />}
+      {context.isSuccess && (context.data
+        ? <Snapshot key={`${context.data}-${revision}`} id={context.data} reload={reload} />
+        : <Card>
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无已发布的数据">
+            <Button onClick={reload}>刷新数据</Button>
+          </Empty>
+        </Card>)}
+    </main>
+  )
+}
+
+function LoadingCard({ children }: { children: string }) {
+  return <Card><Flex align="center" gap="small" role="status"><Spin size="small" /> <Text>{children}</Text></Flex></Card>
+}
+
+function Snapshot({ id, reload }: { id: string; reload: () => void }) {
+  const catalog = useQuery({ queryKey: ['catalog', id], queryFn: ({ signal }) => readCatalog(id, signal) })
+  if (catalog.isPending) return <LoadingCard>正在读取查询选项</LoadingCard>
+  if (catalog.isError) return <ErrorNotice error={catalog.error} onRetry={() => void catalog.refetch()} reload={reload} />
+  return <AvailabilityForm snapshot={id} catalog={catalog.data} reload={reload} />
+}
+
+function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; catalog: Catalog; reload: () => void }) {
+  const fieldId = useId()
+  const dateHintId = `${fieldId}-date-hint`
+  const today = shanghaiToday()
+  const [date, setDate] = useState(() => today >= catalog.coverage_start && today <= catalog.coverage_end ? today : '')
+  const [campus, setCampus] = useState('')
+  const [buildingID, setBuildingID] = useState<string>()
+  const [blockCode, setBlockCode] = useState<string>()
+  const [request, setRequest] = useState<{ selection: Selection; attempt: number } | null>(null)
+
+  const campuses = Array.from(new Map(catalog.buildings.map((building) => [building.campus_id, building.campus_name])))
+  const buildings = campus ? catalog.buildings.filter((building) => building.campus_id === campus) : catalog.buildings
+  const building = buildings.find((item) => item.building_id === buildingID)
+  const dateCovered = date !== '' && date >= catalog.coverage_start && date <= catalog.coverage_end
+  // Interpret a business date as a calendar day, independent of the device timezone.
+  const weekday = dateCovered ? new Date(`${date}T00:00:00Z`).getUTCDay() || 7 : 0
+  const blocks = catalog.blocks.filter((item) => item.weekday === weekday)
+  const block = blocks.find((item) => item.code === blockCode)
+  const rooms = useQuery({
+    queryKey: ['available-rooms', request],
+    enabled: request !== null,
+    queryFn: ({ signal }) => readRooms(request!.selection, signal),
+    gcTime: 0,
+  })
+
+  function submit() {
+    if (!building || !block || !dateCovered) return
+    setRequest((previous) => ({
+      selection: { snapshot_id: snapshot, building_id: building.building_id, date, block: block.code },
+      attempt: (previous?.attempt ?? 0) + 1,
+    }))
+  }
+
+  return (
+    <Flex vertical gap="large">
+      <section aria-labelledby="filter-title">
+        <Card>
+          <Flex className="section-heading" align="baseline" justify="space-between" wrap gap="small">
+            <Title level={2} id="filter-title">查询条件</Title>
+            <Text id={dateHintId} type="secondary">
+              数据覆盖 <time>{catalog.coverage_start}</time> 至 <time>{catalog.coverage_end}</time>
+            </Text>
+          </Flex>
+          <Form layout="vertical" onFinish={submit} colon={false}>
+            <Row gutter={[16, 0]}>
+              <Col xs={24} sm={12} lg={6}>
+                <Form.Item label="校区" htmlFor={`${fieldId}-campus`}>
+                  <Select id={`${fieldId}-campus`} value={campus}
+                    options={[
+                      { value: '', label: '全部校区' },
+                      ...campuses.map(([id, name]) => ({ value: id, label: name })),
+                    ]}
+                    onChange={(value) => {
+                      setCampus(value)
+                      setBuildingID(undefined)
+                      setRequest(null)
+                    }} />
+                </Form.Item>
+              </Col>
+              <Col xs={24} sm={12} lg={6}>
+                <Form.Item label="教学楼" htmlFor={`${fieldId}-building`} required>
+                  <Select id={`${fieldId}-building`} aria-required value={buildingID} placeholder="请选择教学楼"
+                    options={buildings.map((item) => ({
+                      value: item.building_id,
+                      label: campus ? item.building_name : `${item.building_name} · ${item.campus_name}`,
+                    }))}
+                    onChange={(value) => {
+                      setBuildingID(value)
+                      setRequest(null)
+                    }} />
+                </Form.Item>
+              </Col>
+              <Col xs={24} sm={12} lg={6}>
+                <Form.Item label="日期" htmlFor={`${fieldId}-date`} required>
+                  <DatePicker id={`${fieldId}-date`} className="full-width" aria-required aria-describedby={dateHintId}
+                    placeholder="请选择日期" format={dateFormat} inputReadOnly showToday={false}
+                    value={date ? dayjs(date) : null}
+                    defaultPickerValue={dayjs(date || catalog.coverage_start)}
+                    minDate={dayjs(catalog.coverage_start)} maxDate={dayjs(catalog.coverage_end)}
+                    onChange={(value) => {
+                      setDate(value?.format(dateFormat) ?? '')
+                      setBlockCode(undefined)
+                      setRequest(null)
+                    }} />
+                </Form.Item>
+              </Col>
+              <Col xs={24} sm={12} lg={6}>
+                <Form.Item label="大节" htmlFor={`${fieldId}-block`} required>
+                  <Select id={`${fieldId}-block`} aria-required value={blockCode} disabled={blocks.length === 0}
+                    placeholder={dateCovered && blocks.length === 0 ? '当日没有可选大节' : '请选择大节'}
+                    options={blocks.map((item) => ({
+                      value: item.code,
+                      label: `${item.sections.join('、')} 节（${item.start_time}–${item.end_time}）`,
+                    }))}
+                    onChange={(value) => {
+                      setBlockCode(value)
+                      setRequest(null)
+                    }} />
+                </Form.Item>
+              </Col>
+            </Row>
+            {!dateCovered && <Paragraph type="secondary">
+              {!date && (today < catalog.coverage_start || today > catalog.coverage_end)
+                ? '今天不在数据覆盖范围内，请选择覆盖范围内的日期。' : '请选择覆盖范围内的日期。'}
+            </Paragraph>}
+            <Button className="submit-button" type="primary" htmlType="submit" size="large"
+              loading={request !== null && rooms.isFetching} disabled={!building || !dateCovered || !block}>
+              查询空教室
+            </Button>
+          </Form>
+        </Card>
+      </section>
+      {request && <section aria-labelledby="results-title" aria-live="polite" aria-busy={rooms.isFetching}>
+        <Card>
+          <Flex className="section-heading" align="baseline" justify="space-between" wrap gap="small">
+            <Title level={2} id="results-title">空闲教室</Title>
+            {rooms.isSuccess && <Text strong>{rooms.data.length} 间</Text>}
+          </Flex>
+          {rooms.isPending && <Flex align="center" gap="small" role="status"><Spin size="small" /> <Text>正在查询空闲教室…</Text></Flex>}
+          {rooms.isError && <ErrorNotice error={rooms.error} onRetry={() => void rooms.refetch()} reload={reload} />}
+          {rooms.isSuccess && <>
+            <Paragraph type="secondary">{building?.building_name} · {date} · {block?.start_time}–{block?.end_time}</Paragraph>
+            {rooms.data.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="这个时段没有空闲教室。" />
+              : <Row gutter={[12, 12]} role="list">
+                {rooms.data.map((room) => <Col key={room.upstream_room_id} xs={12} md={8} lg={6} role="listitem">
+                  <Card size="small" className="room-card"><Text strong>{room.room_name}</Text></Card>
+                </Col>)}
+              </Row>}
+          </>}
+        </Card>
+      </section>}
+    </Flex>
+  )
+}

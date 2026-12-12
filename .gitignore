@@ -5,4 +5,7 @@ backend/bin/
 *.test
 coverage.out
 .DS_Store
-/.local/
+.local/
+node_modules/**
+frontend/node_modules/
+frontend/dist/

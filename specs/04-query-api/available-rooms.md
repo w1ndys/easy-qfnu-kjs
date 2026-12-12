@@ -3,7 +3,8 @@
 ## 已实现的接口
 
 - `GET /api/v1/context` 返回 `data.has_data`，有当前快照时带 `meta.snapshot_id`。客户端用这个编号发起后续查询。
-- `GET /api/v1/rooms/available` 必须各传一次 `snapshot_id`、`date`、`building_id`、`block`。`date` 是北京时间日历日期（`YYYY-MM-DD`），`block` 是该日期对应星期的完整大节码，例如 `0102`。`building_id` 是精确的楼身份，由来源校区编号和来源楼编号组成。调用方把它当作一个不透明字符串，格式为这两个字符串组成的 JSON 数组经无填充 Base64URL 编码。本轮验收直接使用样本提供的编号，楼栋目录留待后续。
+- `GET /api/v1/catalog?snapshot_id=<编号>` 返回该快照的覆盖日期、教学楼和大节目录。字段与用法见[首个空教室查询页](../05-public-web/first-query.md#数据来源)。
+- `GET /api/v1/rooms/available` 必须各传一次 `snapshot_id`、`date`、`building_id`、`block`。`date` 是北京时间日历日期（`YYYY-MM-DD`），`block` 是该日期对应星期的完整大节码，例如 `0102`。`building_id` 是精确的楼身份，由来源校区编号和来源楼编号组成。调用方把它当作一个不透明字符串，格式为这两个字符串组成的 JSON 数组经无填充 Base64URL 编码。接口验收可直接使用样本编号。页面通过目录接口取得可选楼栋的编号。
 - 查询使用指定版本。已替换的快照在清理前仍可读取。日期必须落在该版本的覆盖范围。结果仅含目标楼在指定日期和大节有 `free` 观测的教室，按上游房间编号稳定排序。占用、未知和缺行均不返回。成功数据为 `data.items` 数组，元素见下方示例。
 
 ## 本地验收

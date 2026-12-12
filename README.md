@@ -4,7 +4,8 @@
 
 第一阶段方向：定时登录预置账号，将当前周至学期末逐周、逐日、逐大节的教室状态与详情同步到本地，供前端查询，并控制上游请求频率。
 
-- [单大节空闲教室查询与本地验收](specs/04-query-api/available-rooms.md)
+- [首个空教室查询页与本地预览](specs/05-public-web/first-query.md)
+- [单大节空闲教室 API 与本地验收](specs/04-query-api/available-rooms.md)
 - [后端同步运行说明](docs/backend-sync.md)：配置、OCR 协议、维护命令与验证边界。
 - [完整 PRD 草案](docs/prd.md)：已确认需求、首版产品规则建议、验收与待确认项。
 - [8 阶段 spec 路线](specs/README.md)：每阶段的需求、设计、任务和退出条件。

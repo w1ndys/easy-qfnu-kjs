@@ -1,0 +1,32 @@
+:root {
+  background: #edf3f6;
+  color-scheme: light;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+
+.page {
+  max-width: 1104px;
+  margin: 0 auto;
+  padding: clamp(36px, 8vw, 104px) 28px 64px;
+}
+
+.intro {
+  border-left: 4px solid #23718a;
+  padding: 2px 0 6px 22px;
+  margin-bottom: 34px;
+}
+
+.intro .university { letter-spacing: 0.13em; color: #20586a; }
+.intro .page-title { font-size: clamp(2rem, 6vw, 3.75rem); margin: 7px 0 9px; }
+.section-heading { margin-bottom: 16px; }
+.section-heading h2 { font-size: 1.35rem; margin: 0; }
+.full-width { width: 100%; }
+.room-card { height: 100%; overflow-wrap: anywhere; }
+
+@media (max-width: 575px) {
+  .page { padding-inline: 16px; }
+  .intro { margin-bottom: 24px; padding-left: 15px; }
+  .submit-button { width: 100%; }
+}
