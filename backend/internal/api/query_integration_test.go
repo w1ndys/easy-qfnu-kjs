@@ -52,7 +52,9 @@ func TestAvailableRoomsPostgres(t *testing.T) {
 		}
 		assertQueryData(t, mux, "/api/v1/context", want)
 	}
+	const catalogURL = "/api/v1/catalog?snapshot_id="
 	assertContext("")
+	assertQueryError(t, mux, catalogURL+fixtureID, http.StatusConflict, NoPublishedData)
 	assertQueryError(t, mux, availableRoomsURL+fixtureID, http.StatusConflict, NoPublishedData)
 
 	// The SQL fixture is also the manual acceptance sample. Run it twice
@@ -63,6 +65,21 @@ func TestAvailableRoomsPostgres(t *testing.T) {
 		}
 	}
 	assertContext(fixtureID)
+	assertQueryData(t, mux, catalogURL+fixtureID, map[string]any{
+		"meta": map[string]any{"snapshot_id": fixtureID},
+		"data": map[string]any{
+			"coverage_start": "2026-12-07", "coverage_end": "2026-12-13",
+			"buildings": []any{
+				map[string]any{"building_id": "WyJBIiwiQjEiXQ", "building_name": "测试教学楼", "campus_id": "A", "campus_name": "样本校区"},
+				map[string]any{"building_id": "WyJCIiwiQjEiXQ", "building_name": "测试教学楼", "campus_id": "B", "campus_name": "另一校区"},
+			},
+			"blocks": []any{
+				map[string]any{"weekday": 1.0, "code": "0102", "sections": []any{1.0, 2.0}, "start_time": "08:00", "end_time": "09:30"},
+				map[string]any{"weekday": 1.0, "code": "0304", "sections": []any{3.0, 4.0}, "start_time": "10:00", "end_time": "11:30"},
+				map[string]any{"weekday": 2.0, "code": "0102", "sections": []any{1.0, 2.0}, "start_time": "08:00", "end_time": "09:30"},
+			},
+		},
+	})
 
 	wantRooms := []any{map[string]any{
 		"upstream_room_id": "R1", "room_name": "101", "building_name": "测试教学楼", "campus_name": "样本校区",
@@ -106,6 +123,7 @@ func TestAvailableRoomsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertQueryError(t, mux, availableRoomsURL+fixtureID, http.StatusGone, SnapshotExpired)
+	assertQueryError(t, mux, catalogURL+fixtureID, http.StatusGone, SnapshotExpired)
 }
 
 func assertQueryError(t *testing.T, mux *http.ServeMux, path string, status int, code ErrorCode) {

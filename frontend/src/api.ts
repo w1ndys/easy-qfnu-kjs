@@ -1,0 +1,66 @@
+export interface Building {
+  campus_id: string
+  campus_name: string
+  building_id: string
+  building_name: string
+}
+
+export interface Block {
+  weekday: number
+  code: string
+  sections: number[]
+  start_time: string
+  end_time: string
+}
+
+export interface Catalog {
+  coverage_start: string
+  coverage_end: string
+  buildings: Building[]
+  blocks: Block[]
+}
+
+export interface Room {
+  upstream_room_id: string
+  room_name: string
+}
+
+export interface Selection {
+  snapshot_id: string
+  building_id: string
+  date: string
+  block: string
+}
+
+export class APIError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message)
+  }
+}
+
+async function get<T>(path: string, signal: AbortSignal) {
+  const response = await fetch(`/api/v1/${path}`, { signal })
+  const body = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new APIError(response.status, body?.error?.code ?? '', body?.error?.message ?? '服务暂时不可用。')
+  }
+  if (!body?.data) throw new Error('服务响应无法读取。')
+  return body as { data: T; meta: { snapshot_id?: string } }
+}
+
+export async function readContext(signal: AbortSignal) {
+  const response = await get<{ has_data: boolean }>('context', signal)
+  if (!response.data.has_data) return null
+  if (!response.meta.snapshot_id) throw new Error('当前数据缺少快照编号。')
+  return response.meta.snapshot_id
+}
+
+export async function readCatalog(snapshot: string, signal: AbortSignal) {
+  const response = await get<Catalog>(`catalog?${new URLSearchParams({ snapshot_id: snapshot })}`, signal)
+  return response.data
+}
+
+export async function readRooms(selection: Selection, signal: AbortSignal) {
+  const response = await get<{ items: Room[] }>(`rooms/available?${new URLSearchParams({ ...selection })}`, signal)
+  return response.data.items
+}

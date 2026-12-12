@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/store"
 )
 
@@ -33,6 +34,10 @@ func RegisterQueryRoutes(mux *http.ServeMux, s *store.Store) {
 		WriteData(w, id, struct {
 			HasData bool `json:"has_data"`
 		}{HasData: id != ""})
+	})
+
+	mux.HandleFunc("GET /api/v1/catalog", func(w http.ResponseWriter, r *http.Request) {
+		writeCatalog(w, r, s)
 	})
 
 	mux.HandleFunc("GET /api/v1/rooms/available", func(w http.ResponseWriter, r *http.Request) {
@@ -70,7 +75,7 @@ func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
 	}
 
 	snapshotID := args.Get("snapshot_id")
-	if !snapshotIDPattern.MatchString(snapshotID) || q.SnapshotID.Scan(snapshotID) != nil {
+	if !parseSnapshotID(snapshotID, &q.SnapshotID) {
 		return q, false
 	}
 	q.Date, err = time.Parse(time.DateOnly, args.Get("date"))
@@ -95,6 +100,10 @@ func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
 	}
 	q.CampusID, q.BuildingID = building[0], building[1]
 	return q, true
+}
+
+func parseSnapshotID(value string, id *pgtype.UUID) bool {
+	return snapshotIDPattern.MatchString(value) && id.Scan(value) == nil
 }
 
 func validQueryText(value string, maxBytes int) bool {
