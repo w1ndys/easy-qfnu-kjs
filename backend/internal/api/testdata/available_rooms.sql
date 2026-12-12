@@ -1,0 +1,49 @@
+-- Synthetic data for the local query API. Load in a transaction in a dedicated database.
+-- Re-loading replaces only this fixture. An unrelated active snapshot causes a rollback.
+DELETE FROM active_snapshot WHERE snapshot_id = '74980120-5200-4000-8000-000000000001';
+DELETE FROM snapshots WHERE id = '74980120-5200-4000-8000-000000000001';
+DELETE FROM sync_runs WHERE id = '74980120-5200-4000-8000-000000000001';
+
+INSERT INTO sync_runs (id, trigger, state, phase, scope, term, finished_at)
+VALUES ('74980120-5200-4000-8000-000000000001', 'query_fixture', 'succeeded', 'published', '{}', '2026-2027-1', now());
+
+INSERT INTO snapshots (id, state, term, mode, first_monday, coverage_start, coverage_end, published_at, details_complete)
+VALUES ('74980120-5200-4000-8000-000000000001', 'published', '2026-2027-1', 'fixture',
+        '2026-12-07', '2026-12-07', '2026-12-13', now(), true);
+
+INSERT INTO snapshot_rooms (snapshot_id, campus_id, building_id, upstream_id, campus_name, building_name, name)
+SELECT a.id, r.*
+FROM (VALUES ('74980120-5200-4000-8000-000000000001'::uuid)) AS a(id)
+CROSS JOIN (VALUES
+    ('A', 'B1', 'R1', '样本校区', '测试教学楼', '101'),
+    ('A', 'B1', 'R2', '样本校区', '测试教学楼', '102'),
+    ('A', 'B1', 'R3', '样本校区', '测试教学楼', '103'),
+    ('A', 'B1', 'R4', '样本校区', '测试教学楼', '104'),
+    ('B', 'B1', 'R1', '另一校区', '测试教学楼', '201')
+) AS r(campus_id, building_id, upstream_id, campus_name, building_name, name);
+
+INSERT INTO snapshot_blocks (snapshot_id, weekday, code, sections, start_time, end_time)
+VALUES
+    ('74980120-5200-4000-8000-000000000001', 1, '0102', ARRAY[1, 2], '08:00', '09:30'),
+    ('74980120-5200-4000-8000-000000000001', 1, '0304', ARRAY[3, 4], '10:00', '11:30'),
+    ('74980120-5200-4000-8000-000000000001', 2, '0102', ARRAY[1, 2], '08:00', '09:30');
+
+INSERT INTO matrix_jobs (snapshot_id, campus_id, building_id, week, context)
+VALUES
+    ('74980120-5200-4000-8000-000000000001', 'A', 'B1', 1, '{}'),
+    ('74980120-5200-4000-8000-000000000001', 'B', 'B1', 1, '{}');
+
+INSERT INTO observations (snapshot_id, campus_id, building_id, room_id, matrix_id, date, weekday, block_code, raw, state, detail_state)
+SELECT j.snapshot_id, j.campus_id, j.building_id, o.room_id, j.id, DATE '2026-12-07', 1,
+       o.block_code, o.raw, o.state, o.detail_state
+FROM (VALUES
+    ('A', 'R1', '0102', '', 'free', 'not_applicable'),
+    ('A', 'R2', '0102', '◆', 'teaching', 'empty'),
+    ('A', 'R3', '0102', '?', 'unknown', 'empty'),
+    ('A', 'R1', '0304', '◆', 'teaching', 'empty'),
+    ('B', 'R1', '0102', '', 'free', 'not_applicable')
+) AS o(campus_id, room_id, block_code, raw, state, detail_state)
+JOIN matrix_jobs j ON j.snapshot_id = '74980120-5200-4000-8000-000000000001'
+    AND j.campus_id = o.campus_id AND j.building_id = 'B1' AND j.week = 1;
+
+INSERT INTO active_snapshot (snapshot_id) VALUES ('74980120-5200-4000-8000-000000000001');

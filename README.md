@@ -1,9 +1,10 @@
 # easy-qfnu-kjs
 
-曲阜师范大学空教室查询项目，正在重写。后端同步链路已实现，前端和本地查询 API 后续开发。
+曲阜师范大学空教室查询项目，正在重写。后端同步链路已实现，支持从本地已发布快照查询指定教学楼、日期和单个大节的空闲教室。
 
 第一阶段方向：定时登录预置账号，将当前周至学期末逐周、逐日、逐大节的教室状态与详情同步到本地，供前端查询，并控制上游请求频率。
 
+- [单大节空闲教室查询与本地验收](specs/04-query-api/available-rooms.md)
 - [后端同步运行说明](docs/backend-sync.md)：配置、OCR 协议、维护命令与验证边界。
 - [完整 PRD 草案](docs/prd.md)：已确认需求、首版产品规则建议、验收与待确认项。
 - [8 阶段 spec 路线](specs/README.md)：每阶段的需求、设计、任务和退出条件。
@@ -13,7 +14,7 @@
 
 2026-12-07 起，除教务系统上游接口的事实记录外，原有全部设计思路废弃。新的第一阶段已确定同步范围、日期换算规则和本地查询方向，见同步草案。
 
-2026-12-08 已确认[技术选型](docs/tech-stack.md)：Go + PostgreSQL，前端使用 React + TypeScript + Vite、Ant Design、TanStack Query 和 ECharts；通过 Nginx 与 Docker Compose 部署。后端工程、上游客户端及全量同步已实现，包含 PostgreSQL、限速、任务互斥、取消和快照切换。Go 与后端依赖已锁定；前端、本地查询 API、管理页和大屏尚未实现。运行方法与验证边界见[后端同步说明](docs/backend-sync.md)。
+2026-12-08 已确认[技术选型](docs/tech-stack.md)：Go + PostgreSQL，前端使用 React + TypeScript + Vite、Ant Design、TanStack Query 和 ECharts；通过 Nginx 与 Docker Compose 部署。后端工程、上游客户端及全量同步已实现，包含 PostgreSQL、限速、任务互斥、取消和快照切换。Go 与后端依赖已锁定。运行方法与验证边界见[后端同步说明](docs/backend-sync.md)。
 
 项目基线见 [AGENTS.md](AGENTS.md)。旧 PRD、spec、决策、交接文档、验收清单和范围裁剪草案已删除。
 
