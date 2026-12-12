@@ -1,0 +1,132 @@
+package api
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/store"
+)
+
+const queryTimeout = 3 * time.Second
+
+var snapshotIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+func RegisterQueryRoutes(mux *http.ServeMux, s *store.Store) {
+	mux.HandleFunc("GET /api/v1/context", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+		defer cancel()
+		id, err := s.CurrentSnapshotID(ctx)
+		if err != nil {
+			WriteError(w, queryErrorCode(err))
+			return
+		}
+		WriteData(w, id, struct {
+			HasData bool `json:"has_data"`
+		}{HasData: id != ""})
+	})
+
+	mux.HandleFunc("GET /api/v1/rooms/available", func(w http.ResponseWriter, r *http.Request) {
+		q, ok := parseAvailableRoomsQuery(r.URL.RawQuery)
+		if !ok {
+			WriteError(w, InvalidArgument)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+		defer cancel()
+		rooms, err := s.ListAvailableRooms(ctx, q)
+		if err != nil {
+			WriteError(w, queryErrorCode(err))
+			return
+		}
+		WriteData(w, q.SnapshotID.String(), struct {
+			Items []store.AvailableRoom `json:"items"`
+		}{Items: rooms})
+	})
+}
+
+func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
+	var q store.AvailableRoomsQuery
+	if len(raw) > 4096 {
+		return q, false
+	}
+	args, err := url.ParseQuery(raw)
+	if err != nil || len(args) != 4 {
+		return q, false
+	}
+	for _, key := range []string{"snapshot_id", "date", "building_id", "block"} {
+		if len(args[key]) != 1 || args.Get(key) == "" {
+			return q, false
+		}
+	}
+
+	snapshotID := args.Get("snapshot_id")
+	if !snapshotIDPattern.MatchString(snapshotID) || q.SnapshotID.Scan(snapshotID) != nil {
+		return q, false
+	}
+	q.Date, err = time.Parse(time.DateOnly, args.Get("date"))
+	if err != nil || q.Date.Year() < 1 {
+		return q, false
+	}
+	q.Block = args.Get("block")
+	if !validQueryText(q.Block, 198) {
+		return q, false
+	}
+
+	// Source building IDs are scoped to a campus. Encode the pair as one
+	// identifier so clients select exactly one building without a campus filter.
+	encoded, err := base64.RawURLEncoding.Strict().DecodeString(args.Get("building_id"))
+	if err != nil || !utf8.Valid(encoded) {
+		return q, false
+	}
+	var building []string
+	if err := json.Unmarshal(encoded, &building); err != nil || len(building) != 2 ||
+		!validQueryText(building[0], 256) || !validQueryText(building[1], 256) {
+		return q, false
+	}
+	q.CampusID, q.BuildingID = building[0], building[1]
+	return q, true
+}
+
+func validQueryText(value string, maxBytes int) bool {
+	return len(value) <= maxBytes && strings.TrimSpace(value) != "" && utf8.ValidString(value) && !strings.ContainsRune(value, '\x00')
+}
+
+func queryErrorCode(err error) ErrorCode {
+	switch {
+	case errors.Is(err, store.ErrNoPublishedData):
+		return NoPublishedData
+	case errors.Is(err, store.ErrSnapshotExpired):
+		return SnapshotExpired
+	case errors.Is(err, store.ErrDateOutOfCoverage):
+		return DateOutOfCoverage
+	case errors.Is(err, store.ErrInvalidBlock):
+		return InvalidBlock
+	case errors.Is(err, store.ErrBuildingNotFound):
+		return NotFound
+	case errors.Is(err, context.DeadlineExceeded), pgconn.SafeToRetry(err):
+		return StorageUnavailable
+	}
+	var connectError *pgconn.ConnectError
+	var networkError net.Error
+	if errors.As(err, &connectError) || errors.As(err, &networkError) {
+		return StorageUnavailable
+	}
+	var pgError *pgconn.PgError
+	if errors.As(err, &pgError) {
+		if strings.HasPrefix(pgError.Code, "08") || strings.HasPrefix(pgError.Code, "53") ||
+			pgError.Code == "57P01" || pgError.Code == "57P02" || pgError.Code == "57P03" {
+			return StorageUnavailable
+		}
+	}
+	return InternalError
+}

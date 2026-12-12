@@ -1,5 +1,7 @@
 # 04 本地查询 API：设计
 
+当前已实现的接口和验收命令见[单大节空闲教室查询](available-rooms.md)。下文保留完整查询 API 的设计草案。
+
 ## 通用响应
 
 路径前缀 `/api/v1`，字段采用 snake_case，UUID 作为 opaque 编号，业务日期为 `YYYY-MM-DD`，时间戳为 RFC3339 带时区（统一输出 UTC）。

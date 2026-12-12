@@ -1,0 +1,130 @@
+package api
+
+import (
+	_ "embed"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"testing"
+
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/testdb"
+)
+
+//go:embed testdata/available_rooms.sql
+var availableRoomsFixture string
+
+const fixtureID = "74980120-5200-4000-8000-000000000001"
+const availableRoomsURL = "/api/v1/rooms/available?date=2026-12-07&building_id=WyJBIiwiQjEiXQ&block=0102&snapshot_id="
+
+func TestAvailableRoomsInvalidArguments(t *testing.T) {
+	mux := http.NewServeMux()
+	RegisterQueryRoutes(mux, nil) // Invalid requests must be rejected before database access.
+	for _, query := range []string{
+		"",
+		availableRoomsURL + "invalid",
+		availableRoomsURL + fixtureID + "&block=0304",
+		availableRoomsURL + fixtureID + "&campus_id=A",
+		"/api/v1/rooms/available?snapshot_id=" + fixtureID + "&date=2026-12-7&building_id=WyJBIiwiQjEiXQ&block=0102",
+		"/api/v1/rooms/available?snapshot_id=" + fixtureID + "&date=2026-12-07&building_id=B1&block=0102",
+	} {
+		t.Run(query, func(t *testing.T) {
+			if query == "" {
+				query = "/api/v1/rooms/available"
+			}
+			assertQueryError(t, mux, query, http.StatusBadRequest, InvalidArgument)
+		})
+	}
+}
+
+func TestAvailableRoomsPostgres(t *testing.T) {
+	s := testdb.Open(t)
+	mux := http.NewServeMux()
+	RegisterQueryRoutes(mux, s)
+
+	assertContext := func(wantSnapshot string) {
+		t.Helper()
+		want := map[string]any{
+			"data": map[string]any{"has_data": wantSnapshot != ""},
+			"meta": map[string]any{},
+		}
+		if wantSnapshot != "" {
+			want["meta"].(map[string]any)["snapshot_id"] = wantSnapshot
+		}
+		assertQueryData(t, mux, "/api/v1/context", want)
+	}
+	assertContext("")
+	assertQueryError(t, mux, availableRoomsURL+fixtureID, http.StatusConflict, NoPublishedData)
+
+	// The SQL fixture is also the manual acceptance sample. Run it twice
+	// to verify reloading replaces the fixture without duplicating rows.
+	for range 2 {
+		if _, err := s.Pool.Exec(t.Context(), availableRoomsFixture); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertContext(fixtureID)
+
+	wantRooms := []any{map[string]any{
+		"upstream_room_id": "R1", "room_name": "101", "building_name": "测试教学楼", "campus_name": "样本校区",
+	}}
+	assertRooms := func(path string, rooms []any) {
+		t.Helper()
+		assertQueryData(t, mux, path, map[string]any{
+			"data": map[string]any{"items": rooms},
+			"meta": map[string]any{"snapshot_id": fixtureID},
+		})
+	}
+	assertRooms(availableRoomsURL+fixtureID, wantRooms)
+
+	const route = "/api/v1/rooms/available?snapshot_id=" + fixtureID
+	const building = "&building_id=WyJBIiwiQjEiXQ"
+	assertRooms(route+building+"&date=2026-12-07&block=0304", []any{})
+	assertQueryError(t, mux, route+building+"&date=2026-12-08&block=0304", http.StatusUnprocessableEntity, InvalidBlock)
+	assertQueryError(t, mux, route+building+"&date=2026-12-06&block=0102", http.StatusUnprocessableEntity, DateOutOfCoverage)
+	assertQueryError(t, mux, route+"&building_id=WyJBIiwiQjkiXQ&date=2026-12-07&block=0102", http.StatusNotFound, NotFound)
+
+	const nextID = "74980120-5200-4000-8000-000000000002"
+	if _, err := s.Pool.Exec(t.Context(), `
+		INSERT INTO sync_runs (id, trigger, state, scope) VALUES ($1, 'test', 'running', '{}')`, nextID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(t.Context(), `
+		INSERT INTO snapshots (id, term, mode, first_monday, coverage_start, coverage_end)
+		SELECT $1, term, mode, first_monday, coverage_start, coverage_end FROM snapshots WHERE id = $2`, nextID, fixtureID); err != nil {
+		t.Fatal(err)
+	}
+	assertQueryError(t, mux, availableRoomsURL+nextID, http.StatusGone, SnapshotExpired)
+	if _, err := s.Pool.Exec(t.Context(), `
+		UPDATE snapshots SET state = 'published', published_at = now() WHERE id = '74980120-5200-4000-8000-000000000002';
+		UPDATE snapshots SET state = 'superseded', replaced_at = now() WHERE id = '74980120-5200-4000-8000-000000000001';
+		UPDATE active_snapshot SET snapshot_id = '74980120-5200-4000-8000-000000000002';`); err != nil {
+		t.Fatal(err)
+	}
+	assertContext(nextID)
+	assertRooms(availableRoomsURL+fixtureID, wantRooms)
+	if _, err := s.Pool.Exec(t.Context(), `DELETE FROM snapshots WHERE id = $1`, fixtureID); err != nil {
+		t.Fatal(err)
+	}
+	assertQueryError(t, mux, availableRoomsURL+fixtureID, http.StatusGone, SnapshotExpired)
+}
+
+func assertQueryError(t *testing.T, mux *http.ServeMux, path string, status int, code ErrorCode) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+	body, _ := readResponse(t, w, status)
+	problem, _ := body["error"].(map[string]any)
+	if problem["code"] != string(code) {
+		t.Fatalf("%s returned %v, want %s", path, body, code)
+	}
+}
+
+func assertQueryData(t *testing.T, mux *http.ServeMux, path string, want map[string]any) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+	body, _ := readResponse(t, w, http.StatusOK)
+	if !reflect.DeepEqual(body, want) {
+		t.Fatalf("%s returned %v, want %v", path, body, want)
+	}
+}

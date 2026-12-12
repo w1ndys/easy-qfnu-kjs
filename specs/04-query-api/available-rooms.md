@@ -1,0 +1,85 @@
+# 单大节空闲教室查询
+
+## 已实现的接口
+
+- `GET /api/v1/context` 返回 `data.has_data`，有当前快照时带 `meta.snapshot_id`。客户端用这个编号发起后续查询。
+- `GET /api/v1/rooms/available` 必须各传一次 `snapshot_id`、`date`、`building_id`、`block`。`date` 是北京时间日历日期（`YYYY-MM-DD`），`block` 是该日期对应星期的完整大节码，例如 `0102`。`building_id` 是精确的楼身份，由来源校区编号和来源楼编号组成。调用方把它当作一个不透明字符串，格式为这两个字符串组成的 JSON 数组经无填充 Base64URL 编码。本轮验收直接使用样本提供的编号，楼栋目录留待后续。
+- 查询使用指定版本。已替换的快照在清理前仍可读取。日期必须落在该版本的覆盖范围。结果仅含目标楼在指定日期和大节有 `free` 观测的教室，按上游房间编号稳定排序。占用、未知和缺行均不返回。成功数据为 `data.items` 数组，元素见下方示例。
+
+## 本地验收
+
+在仓库根目录执行。需要 Go、Go Task 和 PostgreSQL 命令行工具（包括 `initdb`、`pg_ctl`）。命令创建独立的临时 PostgreSQL 数据目录，使用本机端口 `55432`，服务使用 `18080`。在同一个终端运行，便于最后清理。
+
+```sh
+KJS_QUERY_PG=$(mktemp -d /tmp/kjs-query-pg.XXXXXXXX)
+initdb -D "$KJS_QUERY_PG/data" -U kjs -A trust --no-locale -E UTF8
+pg_ctl -D "$KJS_QUERY_PG/data" -l "$KJS_QUERY_PG/postgres.log" \
+  -o "-h 127.0.0.1 -p 55432 -k $KJS_QUERY_PG" -w start
+createdb -h 127.0.0.1 -p 55432 -U kjs kjs_query
+export DATABASE_URL='postgres://kjs@127.0.0.1:55432/kjs_query?sslmode=disable'
+export HTTP_ADDR=127.0.0.1:18080 SYNC_ENABLED=false
+
+task build
+./backend/bin/kjs serve >"$KJS_QUERY_PG/kjs.log" 2>&1 &
+KJS_QUERY_PID=$!
+```
+
+`curl -i http://127.0.0.1:18080/readyz` 返回 `200` 后，检查空库。第一条应返回 `200`、`data.has_data=false`，`meta` 只有请求编号。第二条应返回 `409`、`error.code=no_published_data`。
+
+```sh
+KJS_API=http://127.0.0.1:18080/api/v1
+KJS_SNAPSHOT=74980120-5200-4000-8000-000000000001
+KJS_BUILDING=WyJBIiwiQjEiXQ
+KJS_ROOMS="$KJS_API/rooms/available?snapshot_id=$KJS_SNAPSHOT&building_id=$KJS_BUILDING"
+
+curl -i "$KJS_API/context"
+curl -i "$KJS_ROOMS&date=2026-12-07&block=0102"
+```
+
+服务运行时加载合成样本。加载命令可重复执行。
+
+```sh
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 --single-transaction \
+  --file backend/internal/api/testdata/available_rooms.sql
+
+curl -i "$KJS_API/context"
+curl -i "$KJS_ROOMS&date=2026-12-07&block=0102"
+curl -i "$KJS_ROOMS&date=2026-12-07&block=0304"
+curl -i "$KJS_ROOMS&date=2026-12-08&block=0304"
+curl -i "$KJS_ROOMS&date=2026-12-06&block=0102"
+```
+
+| 请求 | 预期结果 |
+|---|---|
+| Context | `200`，`data.has_data=true`，`meta.snapshot_id` 为 `$KJS_SNAPSHOT` |
+| 12 月 7 日 `0102` | `200`，只有 `101`。`102` 占用、`103` 未知、`104` 缺观测，另一校区同编号楼的 `201` 也不会出现 |
+| 12 月 7 日 `0304` | `200`，`data.items=[]`，带 `meta.snapshot_id` |
+| 12 月 8 日 `0304` | `422`，`error.code=invalid_block`。该大节仅出现在样本的周一目录 |
+| 12 月 6 日 `0102` | `422`，`error.code=date_out_of_coverage` |
+
+12 月 7 日 `0102` 返回示例，每次请求的 `request_id` 不同。
+
+```json
+{
+  "data": {
+    "items": [
+      {"upstream_room_id":"R1","room_name":"101","building_name":"测试教学楼","campus_name":"样本校区"}
+    ]
+  },
+  "meta": {
+    "snapshot_id":"74980120-5200-4000-8000-000000000001",
+    "request_id":"c1b3c870-3d2c-47be-9230-a7489b274d46"
+  }
+}
+```
+
+非法或重复参数返回 `400 invalid_argument`。该楼在指定快照中不存在时返回 `404 not_found`。有当前快照时，指定版本若已清理、不存在或仍为候选，返回 `410 snapshot_expired`。请求超时或数据库连接故障返回 `503 storage_unavailable`。
+
+同一个测试库也可运行 `TEST_DATABASE_URL="$DATABASE_URL" task integration`，测试用例使用独立 schema，验收样本保留在原 schema。结束后停止本次启动的进程，再删除临时目录。
+
+```sh
+kill "$KJS_QUERY_PID"
+wait "$KJS_QUERY_PID"
+pg_ctl -D "$KJS_QUERY_PG/data" -m fast -w stop
+rm -r "$KJS_QUERY_PG"
+```

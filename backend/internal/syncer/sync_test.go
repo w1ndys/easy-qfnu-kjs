@@ -6,53 +6,15 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/store"
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/testdb"
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/upstream"
 	"io"
 	"log/slog"
-	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
-
-func testStore(t *testing.T) *store.Store {
-	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL absent: PostgreSQL integration not run")
-	}
-	ctx := context.Background()
-	admin, e := pgx.Connect(ctx, dsn)
-	if e != nil {
-		t.Fatal(e)
-	}
-	schema := fmt.Sprintf("kjs_test_%d", time.Now().UnixNano())
-	if _, e = admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); e != nil {
-		t.Fatal(e)
-	}
-	u, e := url.Parse(dsn)
-	if e != nil {
-		t.Fatal(e)
-	}
-	q := u.Query()
-	q.Set("search_path", schema)
-	q.Set("application_name", schema)
-	u.RawQuery = q.Encode()
-	s, e := store.Open(ctx, u.String())
-	if e != nil {
-		admin.Exec(ctx, "DROP SCHEMA "+pgx.Identifier{schema}.Sanitize()+" CASCADE")
-		admin.Close(ctx)
-		t.Fatal(e)
-	}
-	t.Cleanup(func() {
-		s.Pool.Close()
-		admin.Exec(ctx, "DROP SCHEMA "+pgx.Identifier{schema}.Sanitize()+" CASCADE")
-		admin.Close(ctx)
-	})
-	return s
-}
 
 var fixedNow = time.Date(2026, 12, 8, 12, 0, 0, 0, upstream.Shanghai)
 
@@ -157,7 +119,7 @@ func scalar(t *testing.T, s *store.Store, sql string, args ...any) int {
 	return n
 }
 func TestFullSyncPublicationAndFailureIsolation(t *testing.T) {
-	s := testStore(t)
+	s := testdb.Open(t)
 	ctx := context.Background()
 	f := &fakeSource{}
 	id, e := service(s, f).Run(ctx, "test")
@@ -218,7 +180,7 @@ func TestFullSyncPublicationAndFailureIsolation(t *testing.T) {
 	}
 }
 func TestCancelMutualExclusionAndRestart(t *testing.T) {
-	s := testStore(t)
+	s := testdb.Open(t)
 	ctx := context.Background()
 	old, e := service(s, &fakeSource{}).Run(ctx, "test")
 	if e != nil {
@@ -280,7 +242,7 @@ func TestCancelMutualExclusionAndRestart(t *testing.T) {
 	}
 }
 func TestLostLockCannotPublish(t *testing.T) {
-	s := testStore(t)
+	s := testdb.Open(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	old, e := service(s, &fakeSource{}).Run(ctx, "test")
@@ -307,7 +269,7 @@ func TestLostLockCannotPublish(t *testing.T) {
 	}
 }
 func TestSchemaConstraintsAndAtomicCommit(t *testing.T) {
-	s := testStore(t)
+	s := testdb.Open(t)
 	ctx := context.Background()
 	first, e := service(s, &fakeSource{}).Run(ctx, "test")
 	if e != nil {
@@ -338,7 +300,7 @@ func TestSchemaConstraintsAndAtomicCommit(t *testing.T) {
 }
 
 func TestInvalidScopeAndExpiredCandidate(t *testing.T) {
-	s := testStore(t)
+	s := testdb.Open(t)
 	ctx := context.Background()
 	old, e := service(s, &fakeSource{}).Run(ctx, "test")
 	if e != nil {

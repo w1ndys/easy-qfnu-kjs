@@ -16,13 +16,13 @@ tasks:
       - go test -race ./...
 
   integration:
-    desc: Run sync integration tests against the designated test database
+    desc: Run API and sync integration tests against the designated test database
     dir: backend
     preconditions:
       - sh: 'test -n "$TEST_DATABASE_URL"'
         msg: TEST_DATABASE_URL required
     cmds:
-      - go test -race -count=1 ./internal/syncer
+      - go test -race -count=1 ./internal/api ./internal/syncer
 
   build:
     desc: Build the kjs binary

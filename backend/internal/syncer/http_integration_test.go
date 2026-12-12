@@ -3,6 +3,7 @@ package syncer
 import (
 	"context"
 	"fmt"
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/testdb"
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/upstream"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +20,7 @@ func (fixedSolver) Solve(context.Context, []byte) (string, error) { return "1234
 
 // Runs the production HTTP client, parser, executor, migration and SQL repository together.
 func TestHTTPToPostgres(t *testing.T) {
-	s := testStore(t)
+	s := testdb.Open(t)
 	var mu sync.Mutex
 	var weeks []int
 	var detailWeeks []int
