@@ -14,6 +14,7 @@ import (
 var availableRoomsFixture string
 
 const fixtureID = "74980120-5200-4000-8000-000000000001"
+const campusRoomsURL = "/api/v1/rooms/available?date=2026-12-07&block=0102&campus_id=A&snapshot_id="
 const availableRoomsURL = "/api/v1/rooms/available?date=2026-12-07&building_id=WyJBIiwiQjEiXQ&block=0102&snapshot_id="
 
 func TestAvailableRoomsInvalidArguments(t *testing.T) {
@@ -23,7 +24,13 @@ func TestAvailableRoomsInvalidArguments(t *testing.T) {
 		"",
 		availableRoomsURL + "invalid",
 		availableRoomsURL + fixtureID + "&block=0304",
+		availableRoomsURL + fixtureID + "&start_block=0102",
+		campusRoomsURL + fixtureID + "&end_block=",
+		"/api/v1/rooms/available?snapshot_id=" + fixtureID + "&date=2026-12-07&campus_id=A&start_block=0102&start_block=0304",
 		availableRoomsURL + fixtureID + "&campus_id=A",
+		campusRoomsURL + fixtureID + "&campus_id=B",
+		"/api/v1/rooms/available?snapshot_id=" + fixtureID + "&date=2026-12-07&block=0102",
+		"/api/v1/rooms/available?snapshot_id=" + fixtureID + "&date=2026-12-07&block=0102&campus_id=",
 		"/api/v1/rooms/available?snapshot_id=" + fixtureID + "&date=2026-12-7&building_id=WyJBIiwiQjEiXQ&block=0102",
 		"/api/v1/rooms/available?snapshot_id=" + fixtureID + "&date=2026-12-07&building_id=B1&block=0102",
 	} {
@@ -56,6 +63,7 @@ func TestAvailableRoomsPostgres(t *testing.T) {
 	assertContext("")
 	assertQueryError(t, mux, catalogURL+fixtureID, http.StatusConflict, NoPublishedData)
 	assertQueryError(t, mux, availableRoomsURL+fixtureID, http.StatusConflict, NoPublishedData)
+	assertQueryError(t, mux, campusRoomsURL+fixtureID, http.StatusConflict, NoPublishedData)
 
 	// The SQL fixture is also the manual acceptance sample. Run it twice
 	// to verify reloading replaces the fixture without duplicating rows.
@@ -71,18 +79,22 @@ func TestAvailableRoomsPostgres(t *testing.T) {
 			"coverage_start": "2026-12-07", "coverage_end": "2026-12-13",
 			"buildings": []any{
 				map[string]any{"building_id": "WyJBIiwiQjEiXQ", "building_name": "测试教学楼", "campus_id": "A", "campus_name": "样本校区"},
+				map[string]any{"building_id": "WyJBIiwiQjIiXQ", "building_name": "测试实验楼", "campus_id": "A", "campus_name": "样本校区"},
 				map[string]any{"building_id": "WyJCIiwiQjEiXQ", "building_name": "测试教学楼", "campus_id": "B", "campus_name": "另一校区"},
 			},
 			"blocks": []any{
 				map[string]any{"weekday": 1.0, "code": "0102", "sections": []any{1.0, 2.0}, "start_time": "08:00", "end_time": "09:30"},
 				map[string]any{"weekday": 1.0, "code": "0304", "sections": []any{3.0, 4.0}, "start_time": "10:00", "end_time": "11:30"},
 				map[string]any{"weekday": 2.0, "code": "0102", "sections": []any{1.0, 2.0}, "start_time": "08:00", "end_time": "09:30"},
+				map[string]any{"weekday": 3.0, "code": "0102", "sections": []any{1.0, 2.0}, "start_time": "08:00", "end_time": "09:30"},
+				map[string]any{"weekday": 3.0, "code": "0304", "sections": []any{3.0, 4.0}, "start_time": "10:00", "end_time": "11:30"},
+				map[string]any{"weekday": 3.0, "code": "0506", "sections": []any{5.0, 6.0}, "start_time": "14:00", "end_time": "15:30"},
 			},
 		},
 	})
 
 	wantRooms := []any{map[string]any{
-		"upstream_room_id": "R1", "room_name": "101", "building_name": "测试教学楼", "campus_name": "样本校区",
+		"upstream_room_id": "R1", "room_name": "101", "building_name": "测试教学楼", "campus_name": "样本校区", "building_id": "WyJBIiwiQjEiXQ",
 	}}
 	assertRooms := func(path string, rooms []any) {
 		t.Helper()
@@ -95,10 +107,30 @@ func TestAvailableRoomsPostgres(t *testing.T) {
 
 	const route = "/api/v1/rooms/available?snapshot_id=" + fixtureID
 	const building = "&building_id=WyJBIiwiQjEiXQ"
+	campusRooms := []any{wantRooms[0], map[string]any{
+		"upstream_room_id": "R1", "room_name": "301", "building_name": "测试实验楼", "campus_name": "样本校区", "building_id": "WyJBIiwiQjIiXQ",
+	}}
+	assertRooms(campusRoomsURL+fixtureID, campusRooms)
+	assertRooms(route+"&campus_id=B&date=2026-12-07&block=0102", []any{map[string]any{
+		"upstream_room_id": "R1", "room_name": "201", "building_name": "测试教学楼", "campus_name": "另一校区", "building_id": "WyJCIiwiQjEiXQ",
+	}})
+	assertRooms(route+"&campus_id=A&date=2026-12-07&block=0304", []any{})
+	assertQueryError(t, mux, route+"&campus_id=missing&date=2026-12-07&block=0102", http.StatusNotFound, NotFound)
 	assertRooms(route+building+"&date=2026-12-07&block=0304", []any{})
 	assertQueryError(t, mux, route+building+"&date=2026-12-08&block=0304", http.StatusUnprocessableEntity, InvalidBlock)
 	assertQueryError(t, mux, route+building+"&date=2026-12-06&block=0102", http.StatusUnprocessableEntity, DateOutOfCoverage)
 	assertQueryError(t, mux, route+"&building_id=WyJBIiwiQjkiXQ&date=2026-12-07&block=0102", http.StatusNotFound, NotFound)
+
+	const rangeURL = route + "&campus_id=A&date=2026-12-09"
+	assertRooms(rangeURL+"&start_block=0102&end_block=0506", wantRooms)
+	assertRooms(rangeURL+"&start_block=&end_block=0304", campusRooms)
+	assertRooms(rangeURL+"&start_block=0304", wantRooms)
+	assertRooms(rangeURL, wantRooms)
+	assertRooms(rangeURL+"&start_block=0304&end_block=0304", campusRooms)
+	assertRooms(route+building+"&date=2026-12-09&start_block=0304&end_block=0304", wantRooms)
+	assertQueryError(t, mux, rangeURL+"&start_block=0506&end_block=0102", http.StatusUnprocessableEntity, InvalidBlockRange)
+	assertQueryError(t, mux, rangeURL+"&end_block=9999", http.StatusUnprocessableEntity, InvalidBlock)
+	assertQueryError(t, mux, route+building+"&date=2026-12-10", http.StatusUnprocessableEntity, InvalidBlock)
 
 	const nextID = "74980120-5200-4000-8000-000000000002"
 	if _, err := s.Pool.Exec(t.Context(), `
@@ -119,10 +151,12 @@ func TestAvailableRoomsPostgres(t *testing.T) {
 	}
 	assertContext(nextID)
 	assertRooms(availableRoomsURL+fixtureID, wantRooms)
+	assertRooms(campusRoomsURL+fixtureID, campusRooms)
 	if _, err := s.Pool.Exec(t.Context(), `DELETE FROM snapshots WHERE id = $1`, fixtureID); err != nil {
 		t.Fatal(err)
 	}
 	assertQueryError(t, mux, availableRoomsURL+fixtureID, http.StatusGone, SnapshotExpired)
+	assertQueryError(t, mux, campusRoomsURL+fixtureID, http.StatusGone, SnapshotExpired)
 	assertQueryError(t, mux, catalogURL+fixtureID, http.StatusGone, SnapshotExpired)
 }
 

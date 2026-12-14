@@ -23,14 +23,16 @@ export interface Catalog {
 export interface Room {
   upstream_room_id: string
   room_name: string
+  building_id: string
+  building_name: string
 }
 
-export interface Selection {
+export type Selection = {
   snapshot_id: string
-  building_id: string
   date: string
-  block: string
-}
+  start_block: string
+  end_block: string
+} & ({ building_id: string } | { campus_id: string })
 
 export class APIError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {

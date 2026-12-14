@@ -1,0 +1,72 @@
+-- Rolling preview data. Load with psql --single-transaction and ON_ERROR_STOP=1.
+-- Shares the fixed test fixture's ID so either fixture can replace the other.
+DELETE FROM active_snapshot WHERE snapshot_id = '74980120-5200-4000-8000-000000000001';
+DELETE FROM snapshots WHERE id = '74980120-5200-4000-8000-000000000001';
+DELETE FROM sync_runs WHERE id = '74980120-5200-4000-8000-000000000001';
+
+INSERT INTO sync_runs (id, trigger, state, phase, scope, term, finished_at)
+VALUES ('74980120-5200-4000-8000-000000000001', 'query_fixture', 'succeeded',
+        'published', '{}', 'preview', now());
+
+INSERT INTO snapshots (id, state, term, mode, first_monday, coverage_start, coverage_end, published_at, details_complete)
+SELECT '74980120-5200-4000-8000-000000000001', 'published', 'preview', 'fixture',
+       today - (EXTRACT(ISODOW FROM today)::integer - 1), today, today + 7, now(), true
+FROM (SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date AS today) AS clock;
+
+INSERT INTO snapshot_rooms (snapshot_id, campus_id, building_id, upstream_id, campus_name, building_name, name)
+SELECT '74980120-5200-4000-8000-000000000001', campus_id, building_id,
+       'R' || room_number, campus_name, building_name, (room_base + room_number)::text
+FROM (VALUES
+    ('A', 'B1', '样本校区', '测试教学楼', 100),
+    ('A', 'B2', '样本校区', '测试实验楼', 300),
+    ('A', 'B3', '样本校区', '测试综合楼', 500),
+    ('B', 'B1', '另一校区', '测试教学楼', 200),
+    ('B', 'B2', '另一校区', '测试实训楼', 400)
+) AS buildings(campus_id, building_id, campus_name, building_name, room_base)
+CROSS JOIN generate_series(1, 12) AS room(room_number);
+
+INSERT INTO snapshot_blocks (snapshot_id, weekday, code, sections, start_time, end_time)
+SELECT '74980120-5200-4000-8000-000000000001', weekday, code, sections, start_time, end_time
+FROM generate_series(1, 7) AS day(weekday)
+CROSS JOIN (VALUES
+    ('0102', ARRAY[1, 2], '08:00', '09:30'),
+    ('030405', ARRAY[3, 4, 5], '10:00', '12:15'),
+    ('0607', ARRAY[6, 7], '14:00', '15:30'),
+    ('0809', ARRAY[8, 9], '16:00', '17:30'),
+    ('101112', ARRAY[10, 11, 12], '19:00', '21:15')
+) AS blocks(code, sections, start_time, end_time);
+
+INSERT INTO matrix_jobs (snapshot_id, campus_id, building_id, week, context)
+SELECT DISTINCT snapshot_id, campus_id, building_id, week, '{}'::jsonb
+FROM snapshot_rooms
+CROSS JOIN generate_series(1, 2) AS weeks(week)
+WHERE snapshot_id = '74980120-5200-4000-8000-000000000001';
+
+-- Rooms ending in 01–03 are free all day. Mid-range rooms rotate through busy blocks.
+-- The last two rooms exercise unknown and missing observations.
+WITH cells AS (
+    SELECT r.snapshot_id, r.campus_id, r.building_id, r.upstream_id,
+           j.id AS matrix_id, s.coverage_start + day_offset AS date, b.weekday, b.code,
+           CASE
+               WHEN r.upstream_id = 'R11' AND b.code = '030405' THEN '?'
+               WHEN r.upstream_id = 'R10' THEN 'Ｊ'
+               WHEN r.upstream_id NOT IN ('R1', 'R2', 'R3', 'R11', 'R12')
+                    AND (b.sections[1] + r.name::integer + day_offset) % 4 = 0 THEN '◆'
+               ELSE ''
+           END AS raw
+    FROM snapshots s
+    JOIN snapshot_rooms r ON r.snapshot_id = s.id
+    CROSS JOIN generate_series(0, 7) AS dates(day_offset)
+    JOIN matrix_jobs j ON j.snapshot_id = s.id AND j.campus_id = r.campus_id
+        AND j.building_id = r.building_id AND j.week = (s.coverage_start + day_offset - s.first_monday) / 7 + 1
+    JOIN snapshot_blocks b ON b.snapshot_id = s.id AND b.weekday = EXTRACT(ISODOW FROM s.coverage_start + day_offset)
+    WHERE s.id = '74980120-5200-4000-8000-000000000001'
+      AND (r.upstream_id <> 'R12' OR b.code <> '030405')
+)
+INSERT INTO observations (snapshot_id, campus_id, building_id, room_id, matrix_id, date, weekday, block_code, raw, state, detail_state)
+SELECT snapshot_id, campus_id, building_id, upstream_id, matrix_id, date, weekday, code, raw,
+       CASE raw WHEN '◆' THEN 'teaching' WHEN 'Ｊ' THEN 'borrowed' WHEN '?' THEN 'unknown' ELSE 'free' END,
+       CASE WHEN raw = '' THEN 'not_applicable' ELSE 'empty' END
+FROM cells;
+
+INSERT INTO active_snapshot (snapshot_id) VALUES ('74980120-5200-4000-8000-000000000001');

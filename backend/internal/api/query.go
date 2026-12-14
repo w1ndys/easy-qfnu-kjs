@@ -53,9 +53,17 @@ func RegisterQueryRoutes(mux *http.ServeMux, s *store.Store) {
 			WriteError(w, queryErrorCode(err))
 			return
 		}
+		type roomItem struct {
+			store.AvailableRoom
+			BuildingID string `json:"building_id"`
+		}
+		items := make([]roomItem, 0, len(rooms))
+		for _, room := range rooms {
+			items = append(items, roomItem{room, encodeBuildingID(q.CampusID, room.SourceBuildingID)})
+		}
 		WriteData(w, q.SnapshotID.String(), struct {
-			Items []store.AvailableRoom `json:"items"`
-		}{Items: rooms})
+			Items []roomItem `json:"items"`
+		}{Items: items})
 	})
 }
 
@@ -65,11 +73,16 @@ func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
 		return q, false
 	}
 	args, err := url.ParseQuery(raw)
-	if err != nil || len(args) != 4 {
+	if err != nil {
 		return q, false
 	}
-	for _, key := range []string{"snapshot_id", "date", "building_id", "block"} {
-		if len(args[key]) != 1 || args.Get(key) == "" {
+	for key, values := range args {
+		if len(values) != 1 {
+			return q, false
+		}
+		switch key {
+		case "snapshot_id", "date", "block", "start_block", "end_block", "campus_id", "building_id":
+		default:
 			return q, false
 		}
 	}
@@ -82,8 +95,28 @@ func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
 	if err != nil || q.Date.Year() < 1 {
 		return q, false
 	}
-	q.Block = args.Get("block")
-	if !validQueryText(q.Block, 198) {
+	q.StartBlock, q.EndBlock = args.Get("start_block"), args.Get("end_block")
+	if args.Has("block") {
+		block := args.Get("block")
+		if args.Has("start_block") || args.Has("end_block") || !validQueryText(block, 198) {
+			return q, false
+		}
+		q.StartBlock, q.EndBlock = block, block
+	}
+	for _, block := range []string{q.StartBlock, q.EndBlock} {
+		if block != "" && !validQueryText(block, 198) {
+			return q, false
+		}
+	}
+	if args.Has("campus_id") {
+		campus := args.Get("campus_id")
+		if args.Has("building_id") || !validQueryText(campus, 256) {
+			return q, false
+		}
+		q.CampusID = campus
+		return q, true
+	}
+	if len(args["building_id"]) != 1 {
 		return q, false
 	}
 
@@ -100,6 +133,12 @@ func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
 	}
 	q.CampusID, q.BuildingID = building[0], building[1]
 	return q, true
+}
+
+func encodeBuildingID(campus, building string) string {
+	// A fixed array of strings always marshals successfully.
+	pair, _ := json.Marshal([2]string{campus, building})
+	return base64.RawURLEncoding.EncodeToString(pair)
 }
 
 func parseSnapshotID(value string, id *pgtype.UUID) bool {
@@ -120,7 +159,9 @@ func queryErrorCode(err error) ErrorCode {
 		return DateOutOfCoverage
 	case errors.Is(err, store.ErrInvalidBlock):
 		return InvalidBlock
-	case errors.Is(err, store.ErrBuildingNotFound):
+	case errors.Is(err, store.ErrInvalidBlockRange):
+		return InvalidBlockRange
+	case errors.Is(err, store.ErrLocationNotFound):
 		return NotFound
 	case errors.Is(err, context.DeadlineExceeded), pgconn.SafeToRetry(err):
 		return StorageUnavailable
