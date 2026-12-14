@@ -24,6 +24,9 @@ func TestAvailableRoomsInvalidArguments(t *testing.T) {
 		"",
 		availableRoomsURL + "invalid",
 		availableRoomsURL + fixtureID + "&block=0304",
+		availableRoomsURL + fixtureID + "&start_block=0102",
+		campusRoomsURL + fixtureID + "&end_block=",
+		"/api/v1/rooms/available?snapshot_id=" + fixtureID + "&date=2026-12-07&campus_id=A&start_block=0102&start_block=0304",
 		availableRoomsURL + fixtureID + "&campus_id=A",
 		campusRoomsURL + fixtureID + "&campus_id=B",
 		"/api/v1/rooms/available?snapshot_id=" + fixtureID + "&date=2026-12-07&block=0102",
@@ -83,6 +86,9 @@ func TestAvailableRoomsPostgres(t *testing.T) {
 				map[string]any{"weekday": 1.0, "code": "0102", "sections": []any{1.0, 2.0}, "start_time": "08:00", "end_time": "09:30"},
 				map[string]any{"weekday": 1.0, "code": "0304", "sections": []any{3.0, 4.0}, "start_time": "10:00", "end_time": "11:30"},
 				map[string]any{"weekday": 2.0, "code": "0102", "sections": []any{1.0, 2.0}, "start_time": "08:00", "end_time": "09:30"},
+				map[string]any{"weekday": 3.0, "code": "0102", "sections": []any{1.0, 2.0}, "start_time": "08:00", "end_time": "09:30"},
+				map[string]any{"weekday": 3.0, "code": "0304", "sections": []any{3.0, 4.0}, "start_time": "10:00", "end_time": "11:30"},
+				map[string]any{"weekday": 3.0, "code": "0506", "sections": []any{5.0, 6.0}, "start_time": "14:00", "end_time": "15:30"},
 			},
 		},
 	})
@@ -114,6 +120,17 @@ func TestAvailableRoomsPostgres(t *testing.T) {
 	assertQueryError(t, mux, route+building+"&date=2026-12-08&block=0304", http.StatusUnprocessableEntity, InvalidBlock)
 	assertQueryError(t, mux, route+building+"&date=2026-12-06&block=0102", http.StatusUnprocessableEntity, DateOutOfCoverage)
 	assertQueryError(t, mux, route+"&building_id=WyJBIiwiQjkiXQ&date=2026-12-07&block=0102", http.StatusNotFound, NotFound)
+
+	const rangeURL = route + "&campus_id=A&date=2026-12-09"
+	assertRooms(rangeURL+"&start_block=0102&end_block=0506", wantRooms)
+	assertRooms(rangeURL+"&start_block=&end_block=0304", campusRooms)
+	assertRooms(rangeURL+"&start_block=0304", wantRooms)
+	assertRooms(rangeURL, wantRooms)
+	assertRooms(rangeURL+"&start_block=0304&end_block=0304", campusRooms)
+	assertRooms(route+building+"&date=2026-12-09&start_block=0304&end_block=0304", wantRooms)
+	assertQueryError(t, mux, rangeURL+"&start_block=0506&end_block=0102", http.StatusUnprocessableEntity, InvalidBlockRange)
+	assertQueryError(t, mux, rangeURL+"&end_block=9999", http.StatusUnprocessableEntity, InvalidBlock)
+	assertQueryError(t, mux, route+building+"&date=2026-12-10", http.StatusUnprocessableEntity, InvalidBlock)
 
 	const nextID = "74980120-5200-4000-8000-000000000002"
 	if _, err := s.Pool.Exec(t.Context(), `

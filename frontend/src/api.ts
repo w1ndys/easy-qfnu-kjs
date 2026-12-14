@@ -30,7 +30,8 @@ export interface Room {
 export type Selection = {
   snapshot_id: string
   date: string
-  block: string
+  start_block: string
+  end_block: string
 } & ({ building_id: string } | { campus_id: string })
 
 export class APIError extends Error {

@@ -27,7 +27,10 @@ INSERT INTO snapshot_blocks (snapshot_id, weekday, code, sections, start_time, e
 VALUES
     ('74980120-5200-4000-8000-000000000001', 1, '0102', ARRAY[1, 2], '08:00', '09:30'),
     ('74980120-5200-4000-8000-000000000001', 1, '0304', ARRAY[3, 4], '10:00', '11:30'),
-    ('74980120-5200-4000-8000-000000000001', 2, '0102', ARRAY[1, 2], '08:00', '09:30');
+    ('74980120-5200-4000-8000-000000000001', 2, '0102', ARRAY[1, 2], '08:00', '09:30'),
+    ('74980120-5200-4000-8000-000000000001', 3, '0102', ARRAY[1, 2], '08:00', '09:30'),
+    ('74980120-5200-4000-8000-000000000001', 3, '0304', ARRAY[3, 4], '10:00', '11:30'),
+    ('74980120-5200-4000-8000-000000000001', 3, '0506', ARRAY[5, 6], '14:00', '15:30');
 
 INSERT INTO matrix_jobs (snapshot_id, campus_id, building_id, week, context)
 VALUES
@@ -49,5 +52,24 @@ FROM (VALUES
 ) AS o(campus_id, building_id, room_id, block_code, raw, state, detail_state)
 JOIN matrix_jobs j ON j.snapshot_id = '74980120-5200-4000-8000-000000000001'
     AND j.campus_id = o.campus_id AND j.building_id = o.building_id AND j.week = 1;
+
+-- Wednesday range: 102 is occupied, 103 is missing, and 104 is unknown in
+-- the middle block. Room 301 is occupied in the last block.
+WITH cells AS (
+    SELECT r.snapshot_id, r.campus_id, r.building_id, r.upstream_id, j.id, b.code,
+           CASE WHEN (r.name = '102' AND b.code = '0304') OR (r.name = '301' AND b.code = '0506') THEN 'teaching'
+                WHEN r.name = '104' AND b.code = '0304' THEN 'unknown'
+                ELSE 'free' END AS state
+    FROM snapshot_rooms r
+    JOIN matrix_jobs j USING (snapshot_id, campus_id, building_id)
+    JOIN snapshot_blocks b USING (snapshot_id)
+    WHERE r.snapshot_id = '74980120-5200-4000-8000-000000000001' AND j.week = 1 AND b.weekday = 3
+      AND (r.name <> '103' OR b.code <> '0304')
+)
+INSERT INTO observations (snapshot_id, campus_id, building_id, room_id, matrix_id, date, weekday, block_code, raw, state, detail_state)
+SELECT snapshot_id, campus_id, building_id, upstream_id, id, DATE '2026-12-09', 3, code,
+       CASE state WHEN 'teaching' THEN '◆' WHEN 'unknown' THEN '?' ELSE '' END,
+       state, CASE WHEN state = 'free' THEN 'not_applicable' ELSE 'empty' END
+FROM cells;
 
 INSERT INTO active_snapshot (snapshot_id) VALUES ('74980120-5200-4000-8000-000000000001');

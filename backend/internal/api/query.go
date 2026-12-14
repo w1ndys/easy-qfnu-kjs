@@ -73,11 +73,16 @@ func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
 		return q, false
 	}
 	args, err := url.ParseQuery(raw)
-	if err != nil || len(args) != 4 {
+	if err != nil {
 		return q, false
 	}
-	for _, key := range []string{"snapshot_id", "date", "block"} {
-		if len(args[key]) != 1 || args.Get(key) == "" {
+	for key, values := range args {
+		if len(values) != 1 {
+			return q, false
+		}
+		switch key {
+		case "snapshot_id", "date", "block", "start_block", "end_block", "campus_id", "building_id":
+		default:
 			return q, false
 		}
 	}
@@ -90,15 +95,25 @@ func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
 	if err != nil || q.Date.Year() < 1 {
 		return q, false
 	}
-	q.Block = args.Get("block")
-	if !validQueryText(q.Block, 198) {
-		return q, false
-	}
-	if campuses, ok := args["campus_id"]; ok {
-		if len(campuses) != 1 || !validQueryText(campuses[0], 256) {
+	q.StartBlock, q.EndBlock = args.Get("start_block"), args.Get("end_block")
+	if args.Has("block") {
+		block := args.Get("block")
+		if args.Has("start_block") || args.Has("end_block") || !validQueryText(block, 198) {
 			return q, false
 		}
-		q.CampusID = campuses[0]
+		q.StartBlock, q.EndBlock = block, block
+	}
+	for _, block := range []string{q.StartBlock, q.EndBlock} {
+		if block != "" && !validQueryText(block, 198) {
+			return q, false
+		}
+	}
+	if args.Has("campus_id") {
+		campus := args.Get("campus_id")
+		if args.Has("building_id") || !validQueryText(campus, 256) {
+			return q, false
+		}
+		q.CampusID = campus
 		return q, true
 	}
 	if len(args["building_id"]) != 1 {
@@ -144,6 +159,8 @@ func queryErrorCode(err error) ErrorCode {
 		return DateOutOfCoverage
 	case errors.Is(err, store.ErrInvalidBlock):
 		return InvalidBlock
+	case errors.Is(err, store.ErrInvalidBlockRange):
+		return InvalidBlockRange
 	case errors.Is(err, store.ErrLocationNotFound):
 		return NotFound
 	case errors.Is(err, context.DeadlineExceeded), pgconn.SafeToRetry(err):

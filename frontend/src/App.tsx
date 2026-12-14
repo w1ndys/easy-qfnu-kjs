@@ -37,7 +37,7 @@ export function App() {
       <header className="intro">
         <Text className="university" strong>曲阜师范大学</Text>
         <Title className="page-title">空教室查询</Title>
-        <Text type="secondary">按教学楼、日期和大节查看空闲教室。</Text>
+        <Text type="secondary">查询指定日期和大节范围内持续空闲的教室。</Text>
       </header>
       {context.isPending && <LoadingCard>正在读取数据</LoadingCard>}
       {context.isError && <ErrorNotice error={context.error} onRetry={() => void context.refetch()} reload={reload} />}
@@ -70,7 +70,8 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
   const [date, setDate] = useState(() => today >= catalog.coverage_start && today <= catalog.coverage_end ? today : '')
   const [campus, setCampus] = useState('')
   const [buildingID, setBuildingID] = useState<string>()
-  const [blockCode, setBlockCode] = useState<string>()
+  const [startCode, setStartCode] = useState<string>()
+  const [endCode, setEndCode] = useState<string>()
   const [request, setRequest] = useState<{ selection: Selection; attempt: number } | null>(null)
 
   const campuses = Array.from(new Map(catalog.buildings.map((building) => [building.campus_id, building.campus_name])))
@@ -83,7 +84,16 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
   // Interpret a business date as a calendar day, independent of the device timezone.
   const weekday = dateCovered ? new Date(`${date}T00:00:00Z`).getUTCDay() || 7 : 0
   const blocks = catalog.blocks.filter((item) => item.weekday === weekday)
-  const block = blocks.find((item) => item.code === blockCode)
+  const startIndex = startCode === undefined ? 0 : blocks.findIndex((item) => item.code === startCode)
+  const endIndex = endCode === undefined ? blocks.length - 1 : blocks.findIndex((item) => item.code === endCode)
+  const startBlock = blocks[startIndex]
+  const endBlock = blocks[endIndex]
+  const reversed = !!startBlock && !!endBlock && startIndex > endIndex
+  const canQuery = !!location && dateCovered && !!startBlock && !!endBlock && !reversed
+  const blockOptions = blocks.map((item) => ({
+    value: item.code,
+    label: `${item.sections.join('、')}节 ${item.start_time}–${item.end_time}`,
+  }))
   const rooms = useQuery({
     queryKey: ['available-rooms', request],
     enabled: request !== null,
@@ -92,9 +102,9 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
   })
 
   function submit() {
-    if (!location || !block || !dateCovered) return
+    if (!location || !canQuery) return
     setRequest((previous) => ({
-      selection: { snapshot_id: snapshot, ...location, date, block: block.code },
+      selection: { snapshot_id: snapshot, ...location, date, start_block: startCode ?? '', end_block: endCode ?? '' },
       attempt: (previous?.attempt ?? 0) + 1,
     }))
   }
@@ -111,7 +121,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
           </Flex>
           <Form layout="vertical" onFinish={submit} colon={false}>
             <Row gutter={[16, 0]}>
-              <Col xs={24} sm={12} lg={6}>
+              <Col xs={24} sm={12} md={8} xl={4}>
                 <Form.Item label="校区" htmlFor={`${fieldId}-campus`}>
                   <Select id={`${fieldId}-campus`} value={campus}
                     options={[
@@ -125,7 +135,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
                     }} />
                 </Form.Item>
               </Col>
-              <Col xs={24} sm={12} lg={6}>
+              <Col xs={24} sm={12} md={8} xl={5}>
                 <Form.Item label="教学楼" htmlFor={`${fieldId}-building`} required={!campus}>
                   <Select id={`${fieldId}-building`} aria-required={!campus} allowClear value={buildingID}
                     placeholder={campus ? '留空查询全部教学楼' : '请选择教学楼'}
@@ -139,7 +149,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
                     }} />
                 </Form.Item>
               </Col>
-              <Col xs={24} sm={12} lg={6}>
+              <Col xs={24} sm={12} md={8} xl={5}>
                 <Form.Item label="日期" htmlFor={`${fieldId}-date`} required>
                   <DatePicker id={`${fieldId}-date`} className="full-width" aria-required aria-describedby={dateHintId}
                     placeholder="请选择日期" format={dateFormat} inputReadOnly showToday={false}
@@ -148,21 +158,29 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
                     minDate={dayjs(catalog.coverage_start)} maxDate={dayjs(catalog.coverage_end)}
                     onChange={(value) => {
                       setDate(value?.format(dateFormat) ?? '')
-                      setBlockCode(undefined)
+                      setStartCode(undefined)
+                      setEndCode(undefined)
                       setRequest(null)
                     }} />
                 </Form.Item>
               </Col>
-              <Col xs={24} sm={12} lg={6}>
-                <Form.Item label="大节" htmlFor={`${fieldId}-block`} required>
-                  <Select id={`${fieldId}-block`} aria-required value={blockCode} disabled={blocks.length === 0}
-                    placeholder={dateCovered && blocks.length === 0 ? '当日没有可选大节' : '请选择大节'}
-                    options={blocks.map((item) => ({
-                      value: item.code,
-                      label: `${item.sections.join('、')} 节（${item.start_time}–${item.end_time}）`,
-                    }))}
+              <Col xs={24} sm={12} md={8} xl={5}>
+                <Form.Item label="起始大节" htmlFor={`${fieldId}-start-block`}>
+                  <Select id={`${fieldId}-start-block`} allowClear value={startCode} disabled={blocks.length === 0}
+                    placeholder="留空取当天第一大节" options={blockOptions}
                     onChange={(value) => {
-                      setBlockCode(value)
+                      setStartCode(value)
+                      setRequest(null)
+                    }} />
+                </Form.Item>
+              </Col>
+              <Col xs={24} sm={12} md={8} xl={5}>
+                <Form.Item label="终止大节" htmlFor={`${fieldId}-end-block`}
+                  validateStatus={reversed ? 'error' : undefined} help={reversed ? '起始大节不能晚于终止大节' : undefined}>
+                  <Select id={`${fieldId}-end-block`} allowClear value={endCode} disabled={blocks.length === 0}
+                    aria-invalid={reversed} placeholder="留空取当天最后一大节" options={blockOptions}
+                    onChange={(value) => {
+                      setEndCode(value)
                       setRequest(null)
                     }} />
                 </Form.Item>
@@ -172,8 +190,9 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
               {!date && (today < catalog.coverage_start || today > catalog.coverage_end)
                 ? '今天不在数据覆盖范围内，请选择覆盖范围内的日期。' : '请选择覆盖范围内的日期。'}
             </Paragraph>}
+            {dateCovered && blocks.length === 0 && <Paragraph type="secondary">当日没有可选大节。</Paragraph>}
             <Button className="submit-button" type="primary" htmlType="submit" size="large"
-              loading={request !== null && rooms.isFetching} disabled={!location || !dateCovered || !block}>
+              loading={request !== null && rooms.isFetching} disabled={!canQuery}>
               查询空教室
             </Button>
           </Form>
@@ -188,7 +207,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
           {rooms.isPending && <Flex align="center" gap="small" role="status"><Spin size="small" /> <Text>正在查询空闲教室…</Text></Flex>}
           {rooms.isError && <ErrorNotice error={rooms.error} onRetry={() => void rooms.refetch()} reload={reload} />}
           {rooms.isSuccess && <>
-            <Paragraph type="secondary">{allBuildings ? campusName : building?.building_name} · {date} · {block?.start_time}–{block?.end_time}</Paragraph>
+            <Paragraph type="secondary">{allBuildings ? campusName : building?.building_name} · {date} · {startBlock?.start_time}–{endBlock?.end_time}</Paragraph>
             {rooms.data.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="这个时段没有空闲教室。" />
               : allBuildings ? <BuildingGroups rooms={rooms.data} /> : <RoomGrid rooms={rooms.data} />}
           </>}
