@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"net/http"
 	"net/url"
 
@@ -35,9 +33,7 @@ func writeCatalog(w http.ResponseWriter, r *http.Request, s *store.Store) {
 	}
 	buildings := make([]building, 0, len(catalog.Buildings))
 	for _, entry := range catalog.Buildings {
-		// A fixed array of strings always marshals successfully.
-		pair, _ := json.Marshal([2]string{entry.CampusID, entry.SourceID})
-		buildings = append(buildings, building{entry, base64.RawURLEncoding.EncodeToString(pair)})
+		buildings = append(buildings, building{entry, encodeBuildingID(entry.CampusID, entry.SourceID)})
 	}
 	WriteData(w, id.String(), struct {
 		CoverageStart string               `json:"coverage_start"`

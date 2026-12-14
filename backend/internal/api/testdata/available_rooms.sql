@@ -19,6 +19,7 @@ CROSS JOIN (VALUES
     ('A', 'B1', 'R2', '样本校区', '测试教学楼', '102'),
     ('A', 'B1', 'R3', '样本校区', '测试教学楼', '103'),
     ('A', 'B1', 'R4', '样本校区', '测试教学楼', '104'),
+    ('A', 'B2', 'R1', '样本校区', '测试实验楼', '301'),
     ('B', 'B1', 'R1', '另一校区', '测试教学楼', '201')
 ) AS r(campus_id, building_id, upstream_id, campus_name, building_name, name);
 
@@ -31,19 +32,22 @@ VALUES
 INSERT INTO matrix_jobs (snapshot_id, campus_id, building_id, week, context)
 VALUES
     ('74980120-5200-4000-8000-000000000001', 'A', 'B1', 1, '{}'),
+    ('74980120-5200-4000-8000-000000000001', 'A', 'B2', 1, '{}'),
     ('74980120-5200-4000-8000-000000000001', 'B', 'B1', 1, '{}');
 
 INSERT INTO observations (snapshot_id, campus_id, building_id, room_id, matrix_id, date, weekday, block_code, raw, state, detail_state)
 SELECT j.snapshot_id, j.campus_id, j.building_id, o.room_id, j.id, DATE '2026-12-07', 1,
        o.block_code, o.raw, o.state, o.detail_state
 FROM (VALUES
-    ('A', 'R1', '0102', '', 'free', 'not_applicable'),
-    ('A', 'R2', '0102', '◆', 'teaching', 'empty'),
-    ('A', 'R3', '0102', '?', 'unknown', 'empty'),
-    ('A', 'R1', '0304', '◆', 'teaching', 'empty'),
-    ('B', 'R1', '0102', '', 'free', 'not_applicable')
-) AS o(campus_id, room_id, block_code, raw, state, detail_state)
+    ('A', 'B1', 'R1', '0102', '', 'free', 'not_applicable'),
+    ('A', 'B1', 'R2', '0102', '◆', 'teaching', 'empty'),
+    ('A', 'B1', 'R3', '0102', '?', 'unknown', 'empty'),
+    ('A', 'B1', 'R1', '0304', '◆', 'teaching', 'empty'),
+    ('A', 'B2', 'R1', '0102', '', 'free', 'not_applicable'),
+    ('A', 'B2', 'R1', '0304', '◆', 'teaching', 'empty'),
+    ('B', 'B1', 'R1', '0102', '', 'free', 'not_applicable')
+) AS o(campus_id, building_id, room_id, block_code, raw, state, detail_state)
 JOIN matrix_jobs j ON j.snapshot_id = '74980120-5200-4000-8000-000000000001'
-    AND j.campus_id = o.campus_id AND j.building_id = 'B1' AND j.week = 1;
+    AND j.campus_id = o.campus_id AND j.building_id = o.building_id AND j.week = 1;
 
 INSERT INTO active_snapshot (snapshot_id) VALUES ('74980120-5200-4000-8000-000000000001');

@@ -53,9 +53,17 @@ func RegisterQueryRoutes(mux *http.ServeMux, s *store.Store) {
 			WriteError(w, queryErrorCode(err))
 			return
 		}
+		type roomItem struct {
+			store.AvailableRoom
+			BuildingID string `json:"building_id"`
+		}
+		items := make([]roomItem, 0, len(rooms))
+		for _, room := range rooms {
+			items = append(items, roomItem{room, encodeBuildingID(q.CampusID, room.SourceBuildingID)})
+		}
 		WriteData(w, q.SnapshotID.String(), struct {
-			Items []store.AvailableRoom `json:"items"`
-		}{Items: rooms})
+			Items []roomItem `json:"items"`
+		}{Items: items})
 	})
 }
 
@@ -68,7 +76,7 @@ func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
 	if err != nil || len(args) != 4 {
 		return q, false
 	}
-	for _, key := range []string{"snapshot_id", "date", "building_id", "block"} {
+	for _, key := range []string{"snapshot_id", "date", "block"} {
 		if len(args[key]) != 1 || args.Get(key) == "" {
 			return q, false
 		}
@@ -86,6 +94,16 @@ func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
 	if !validQueryText(q.Block, 198) {
 		return q, false
 	}
+	if campuses, ok := args["campus_id"]; ok {
+		if len(campuses) != 1 || !validQueryText(campuses[0], 256) {
+			return q, false
+		}
+		q.CampusID = campuses[0]
+		return q, true
+	}
+	if len(args["building_id"]) != 1 {
+		return q, false
+	}
 
 	// Source building IDs are scoped to a campus. Encode the pair as one
 	// identifier so clients select exactly one building without a campus filter.
@@ -100,6 +118,12 @@ func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
 	}
 	q.CampusID, q.BuildingID = building[0], building[1]
 	return q, true
+}
+
+func encodeBuildingID(campus, building string) string {
+	// A fixed array of strings always marshals successfully.
+	pair, _ := json.Marshal([2]string{campus, building})
+	return base64.RawURLEncoding.EncodeToString(pair)
 }
 
 func parseSnapshotID(value string, id *pgtype.UUID) bool {
@@ -120,7 +144,7 @@ func queryErrorCode(err error) ErrorCode {
 		return DateOutOfCoverage
 	case errors.Is(err, store.ErrInvalidBlock):
 		return InvalidBlock
-	case errors.Is(err, store.ErrBuildingNotFound):
+	case errors.Is(err, store.ErrLocationNotFound):
 		return NotFound
 	case errors.Is(err, context.DeadlineExceeded), pgconn.SafeToRetry(err):
 		return StorageUnavailable

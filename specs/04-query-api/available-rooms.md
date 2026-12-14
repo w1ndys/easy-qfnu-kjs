@@ -4,8 +4,8 @@
 
 - `GET /api/v1/context` 返回 `data.has_data`，有当前快照时带 `meta.snapshot_id`。客户端用这个编号发起后续查询。
 - `GET /api/v1/catalog?snapshot_id=<编号>` 返回该快照的覆盖日期、教学楼和大节目录。字段与用法见[首个空教室查询页](../05-public-web/first-query.md#数据来源)。
-- `GET /api/v1/rooms/available` 必须各传一次 `snapshot_id`、`date`、`building_id`、`block`。`date` 是北京时间日历日期（`YYYY-MM-DD`），`block` 是该日期对应星期的完整大节码，例如 `0102`。`building_id` 是精确的楼身份，由来源校区编号和来源楼编号组成。调用方把它当作一个不透明字符串，格式为这两个字符串组成的 JSON 数组经无填充 Base64URL 编码。接口验收可直接使用样本编号。页面通过目录接口取得可选楼栋的编号。
-- 查询使用指定版本。已替换的快照在清理前仍可读取。日期必须落在该版本的覆盖范围。结果仅含目标楼在指定日期和大节有 `free` 观测的教室，按上游房间编号稳定排序。占用、未知和缺行均不返回。成功数据为 `data.items` 数组，元素见下方示例。
+- `GET /api/v1/rooms/available` 必须各传一次 `snapshot_id`、`date` 和 `block`，并在 `building_id`（单栋楼）与 `campus_id`（该校区全部已同步教学楼）中二选一。两个参数都从目录取得。`date` 是北京时间日历日期（`YYYY-MM-DD`），`block` 是该日期对应星期的完整大节码，例如 `0102`。`building_id` 是精确的楼身份，由来源校区编号和来源楼编号组成。调用方把它当作一个不透明字符串，格式为这两个字符串组成的 JSON 数组经无填充 Base64URL 编码。接口验收可直接使用样本编号。页面通过目录接口取得可选楼栋的编号。
+- 查询使用指定版本。已替换的快照在清理前仍可读取。日期必须落在该版本的覆盖范围。结果仅含所选范围内在指定日期和大节有 `free` 观测的教室，按楼编号和上游房间编号稳定排序。每条结果附带目录中的 `building_id`。占用、未知和缺行均不返回。成功数据为 `data.items` 数组，元素见下方示例。
 
 ## 本地验收
 
@@ -64,7 +64,7 @@ curl -i "$KJS_ROOMS&date=2026-12-06&block=0102"
 {
   "data": {
     "items": [
-      {"upstream_room_id":"R1","room_name":"101","building_name":"测试教学楼","campus_name":"样本校区"}
+      {"upstream_room_id":"R1","room_name":"101","building_id":"WyJBIiwiQjEiXQ","building_name":"测试教学楼","campus_name":"样本校区"}
     ]
   },
   "meta": {
@@ -74,7 +74,13 @@ curl -i "$KJS_ROOMS&date=2026-12-06&block=0102"
 }
 ```
 
-非法或重复参数返回 `400 invalid_argument`。该楼在指定快照中不存在时返回 `404 not_found`。有当前快照时，指定版本若已清理、不存在或仍为候选，返回 `410 snapshot_expired`。请求超时或数据库连接故障返回 `503 storage_unavailable`。
+非法或重复参数返回 `400 invalid_argument`。所选校区或教学楼在指定快照中不存在时返回 `404 not_found`。有当前快照时，指定版本若已清理、不存在或仍为候选，返回 `410 snapshot_expired`。请求超时或数据库连接故障返回 `503 storage_unavailable`。
+
+查样本校区全部楼栋时传 `campus_id=A`，以下请求返回 `200`，`data.items` 含测试教学楼 `101` 和测试实验楼 `301`。
+
+```sh
+curl -i "$KJS_API/rooms/available?snapshot_id=$KJS_SNAPSHOT&campus_id=A&date=2026-12-07&block=0102"
+```
 
 同一个测试库也可运行 `TEST_DATABASE_URL="$DATABASE_URL" task integration`，测试用例使用独立 schema，验收样本保留在原 schema。结束后停止本次启动的进程，再删除临时目录。
 

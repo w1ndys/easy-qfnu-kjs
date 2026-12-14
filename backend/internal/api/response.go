@@ -65,7 +65,7 @@ var publicErrors = map[ErrorCode]struct {
 	message string
 }{
 	InvalidArgument:    {http.StatusBadRequest, "请求参数无效"},
-	NotFound:           {http.StatusNotFound, "未找到指定的教学楼、教室或时段记录"},
+	NotFound:           {http.StatusNotFound, "未找到指定的校区、教学楼、教室或时段记录"},
 	NoPublishedData:    {http.StatusConflict, "暂无已发布的数据"},
 	SnapshotExpired:    {http.StatusGone, "数据版本已过期，请刷新后重试"},
 	DateOutOfCoverage:  {http.StatusUnprocessableEntity, "查询日期超出数据覆盖范围"},

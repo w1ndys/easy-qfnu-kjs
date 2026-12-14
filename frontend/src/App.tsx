@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Card, Col, DatePicker, Empty, Flex, Form, Row, Select, Spin, Typography } from 'antd'
 import dayjs from 'dayjs'
 import { useId, useState } from 'react'
-import { APIError, readCatalog, readContext, readRooms, type Catalog, type Selection } from './api'
+import { APIError, readCatalog, readContext, readRooms, type Catalog, type Room, type Selection } from './api'
 
 const { Paragraph, Text, Title } = Typography
 const dateFormat = 'YYYY-MM-DD'
@@ -76,6 +76,9 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
   const campuses = Array.from(new Map(catalog.buildings.map((building) => [building.campus_id, building.campus_name])))
   const buildings = campus ? catalog.buildings.filter((building) => building.campus_id === campus) : catalog.buildings
   const building = buildings.find((item) => item.building_id === buildingID)
+  const campusName = campuses.find(([id]) => id === campus)?.[1]
+  const allBuildings = !!campusName && buildingID === ''
+  const location = building ? { building_id: building.building_id } : allBuildings ? { campus_id: campus } : null
   const dateCovered = date !== '' && date >= catalog.coverage_start && date <= catalog.coverage_end
   // Interpret a business date as a calendar day, independent of the device timezone.
   const weekday = dateCovered ? new Date(`${date}T00:00:00Z`).getUTCDay() || 7 : 0
@@ -89,9 +92,9 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
   })
 
   function submit() {
-    if (!building || !block || !dateCovered) return
+    if (!location || !block || !dateCovered) return
     setRequest((previous) => ({
-      selection: { snapshot_id: snapshot, building_id: building.building_id, date, block: block.code },
+      selection: { snapshot_id: snapshot, ...location, date, block: block.code },
       attempt: (previous?.attempt ?? 0) + 1,
     }))
   }
@@ -125,10 +128,13 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
               <Col xs={24} sm={12} lg={6}>
                 <Form.Item label="教学楼" htmlFor={`${fieldId}-building`} required>
                   <Select id={`${fieldId}-building`} aria-required value={buildingID} placeholder="请选择教学楼"
-                    options={buildings.map((item) => ({
-                      value: item.building_id,
-                      label: campus ? item.building_name : `${item.building_name} · ${item.campus_name}`,
-                    }))}
+                    options={[
+                      ...(campus ? [{ value: '', label: '不限' }] : []),
+                      ...buildings.map((item) => ({
+                        value: item.building_id,
+                        label: campus ? item.building_name : `${item.building_name} · ${item.campus_name}`,
+                      })),
+                    ]}
                     onChange={(value) => {
                       setBuildingID(value)
                       setRequest(null)
@@ -169,7 +175,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
                 ? '今天不在数据覆盖范围内，请选择覆盖范围内的日期。' : '请选择覆盖范围内的日期。'}
             </Paragraph>}
             <Button className="submit-button" type="primary" htmlType="submit" size="large"
-              loading={request !== null && rooms.isFetching} disabled={!building || !dateCovered || !block}>
+              loading={request !== null && rooms.isFetching} disabled={!location || !dateCovered || !block}>
               查询空教室
             </Button>
           </Form>
@@ -184,16 +190,37 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
           {rooms.isPending && <Flex align="center" gap="small" role="status"><Spin size="small" /> <Text>正在查询空闲教室…</Text></Flex>}
           {rooms.isError && <ErrorNotice error={rooms.error} onRetry={() => void rooms.refetch()} reload={reload} />}
           {rooms.isSuccess && <>
-            <Paragraph type="secondary">{building?.building_name} · {date} · {block?.start_time}–{block?.end_time}</Paragraph>
+            <Paragraph type="secondary">{allBuildings ? campusName : building?.building_name} · {date} · {block?.start_time}–{block?.end_time}</Paragraph>
             {rooms.data.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="这个时段没有空闲教室。" />
-              : <Row gutter={[12, 12]} role="list">
-                {rooms.data.map((room) => <Col key={room.upstream_room_id} xs={12} md={8} lg={6} role="listitem">
-                  <Card size="small" className="room-card"><Text strong>{room.room_name}</Text></Card>
-                </Col>)}
-              </Row>}
+              : allBuildings ? <BuildingGroups rooms={rooms.data} /> : <RoomGrid rooms={rooms.data} />}
           </>}
         </Card>
       </section>}
     </Flex>
   )
+}
+
+function BuildingGroups({ rooms }: { rooms: Room[] }) {
+  const buildings = new Map<string, Room[]>()
+  for (const room of rooms) {
+    const group = buildings.get(room.building_id)
+    if (group) group.push(room)
+    else buildings.set(room.building_id, [room])
+  }
+
+  return <Flex vertical gap="large">
+    {Array.from(buildings, ([id, group]) => (
+      <Card key={id} size="small" title={group[0].building_name} extra={<Text type="secondary">{group.length} 间</Text>}>
+        <RoomGrid rooms={group} />
+      </Card>
+    ))}
+  </Flex>
+}
+
+function RoomGrid({ rooms }: { rooms: Room[] }) {
+  return <Row gutter={[12, 12]} role="list">
+    {rooms.map((room) => <Col key={room.upstream_room_id} xs={12} md={8} lg={6} role="listitem">
+      <Card size="small" className="room-card"><Text strong>{room.room_name}</Text></Card>
+    </Col>)}
+  </Row>
 }
