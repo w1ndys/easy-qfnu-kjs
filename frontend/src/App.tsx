@@ -1,11 +1,17 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Col, DatePicker, Empty, Flex, Form, Row, Select, Spin, Typography } from 'antd'
+import { Alert, Button, Card, Col, DatePicker, Empty, Flex, Form, Row, Segmented, Select, Spin, Typography } from 'antd'
 import dayjs from 'dayjs'
 import { useId, useState } from 'react'
 import { APIError, readCatalog, readContext, readRooms, type Catalog, type Room, type Selection } from './api'
 
 const { Paragraph, Text, Title } = Typography
 const dateFormat = 'YYYY-MM-DD'
+const dateModes = [
+  { value: 'today', label: '今天' },
+  { value: 'tomorrow', label: '明天' },
+  { value: 'custom', label: '自定义' },
+] as const
+type DateMode = (typeof dateModes)[number]['value']
 
 function shanghaiToday() {
   const parts = new Intl.DateTimeFormat('en', {
@@ -66,8 +72,8 @@ function Snapshot({ id, reload }: { id: string; reload: () => void }) {
 function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; catalog: Catalog; reload: () => void }) {
   const fieldId = useId()
   const dateHintId = `${fieldId}-date-hint`
-  const today = shanghaiToday()
-  const [date, setDate] = useState(() => today >= catalog.coverage_start && today <= catalog.coverage_end ? today : '')
+  const [dateMode, setDateMode] = useState<DateMode>('today')
+  const [date, setDate] = useState(shanghaiToday)
   const [campus, setCampus] = useState('')
   const [buildingID, setBuildingID] = useState<string>()
   const [startCode, setStartCode] = useState<string>()
@@ -100,6 +106,24 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
     queryFn: ({ signal }) => readRooms(request!.selection, signal),
     gcTime: 0,
   })
+
+  function changeDate(value: string) {
+    setDate(value)
+    setStartCode(undefined)
+    setEndCode(undefined)
+    setRequest(null)
+  }
+
+  function changeDateMode(mode: DateMode) {
+    setDateMode(mode)
+    if (mode === 'custom') {
+      changeDate('')
+      return
+    }
+    const today = shanghaiToday()
+    const value = mode === 'tomorrow' ? dayjs(today).add(1, 'day').format(dateFormat) : today
+    changeDate(value)
+  }
 
   function submit() {
     if (!location || !canQuery) return
@@ -150,18 +174,20 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
                 </Form.Item>
               </Col>
               <Col xs={24} sm={12} md={8} xl={5}>
-                <Form.Item label="日期" htmlFor={`${fieldId}-date`} required>
-                  <DatePicker id={`${fieldId}-date`} className="full-width" aria-required aria-describedby={dateHintId}
-                    placeholder="请选择日期" format={dateFormat} inputReadOnly showToday={false}
-                    value={date ? dayjs(date) : null}
-                    defaultPickerValue={dayjs(date || catalog.coverage_start)}
-                    minDate={dayjs(catalog.coverage_start)} maxDate={dayjs(catalog.coverage_end)}
-                    onChange={(value) => {
-                      setDate(value?.format(dateFormat) ?? '')
-                      setStartCode(undefined)
-                      setEndCode(undefined)
-                      setRequest(null)
-                    }} />
+                <Form.Item label="日期" required>
+                  <Flex vertical gap="small">
+                    <Segmented<DateMode> block aria-label="日期" aria-describedby={dateHintId}
+                      styles={{ label: { paddingInline: 6 } }}
+                      options={[...dateModes]} value={dateMode} onChange={changeDateMode} />
+                    {dateMode === 'custom'
+                      ? <DatePicker className="full-width" aria-label="自定义日期" aria-required aria-describedby={dateHintId}
+                        placeholder="请选择日期" format={dateFormat} inputReadOnly showToday={false}
+                        value={date ? dayjs(date) : null}
+                        defaultPickerValue={dayjs(date || catalog.coverage_start)}
+                        minDate={dayjs(catalog.coverage_start)} maxDate={dayjs(catalog.coverage_end)}
+                        onChange={(value) => changeDate(value?.format(dateFormat) ?? '')} />
+                      : <Text type="secondary"><time dateTime={date}>{date}</time></Text>}
+                  </Flex>
                 </Form.Item>
               </Col>
               <Col xs={24} sm={12} md={8} xl={5}>
@@ -187,8 +213,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
               </Col>
             </Row>
             {!dateCovered && <Paragraph type="secondary">
-              {!date && (today < catalog.coverage_start || today > catalog.coverage_end)
-                ? '今天不在数据覆盖范围内，请选择覆盖范围内的日期。' : '请选择覆盖范围内的日期。'}
+              {dateMode === 'custom' ? '请选择覆盖范围内的日期。' : '所选日期不在数据覆盖范围内，可用「自定义」选择日期。'}
             </Paragraph>}
             {dateCovered && blocks.length === 0 && <Paragraph type="secondary">当日没有可选大节。</Paragraph>}
             <Button className="submit-button" type="primary" htmlType="submit" size="large"
