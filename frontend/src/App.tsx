@@ -96,10 +96,12 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
   const endBlock = blocks[endIndex]
   const reversed = !!startBlock && !!endBlock && startIndex > endIndex
   const canQuery = !!location && dateCovered && !!startBlock && !!endBlock && !reversed
-  const blockOptions = blocks.map((item) => ({
-    value: item.code,
-    label: `${item.sections.join('、')}节 ${item.start_time}–${item.end_time}`,
-  }))
+  const blockOptions = blocks.map((item) => {
+    const first = item.sections[0]?.toString().padStart(2, '0')
+    const last = item.sections.at(-1)?.toString().padStart(2, '0')
+    const sections = first === last ? first ?? item.code : `${first}-${last}`
+    return { value: item.code, label: `${sections} ${item.start_time}–${item.end_time}` }
+  })
   const rooms = useQuery({
     queryKey: ['available-rooms', request],
     enabled: request !== null,
