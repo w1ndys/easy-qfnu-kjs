@@ -77,7 +77,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
   const buildings = campus ? catalog.buildings.filter((building) => building.campus_id === campus) : catalog.buildings
   const building = buildings.find((item) => item.building_id === buildingID)
   const campusName = campuses.find(([id]) => id === campus)?.[1]
-  const allBuildings = !!campusName && buildingID === ''
+  const allBuildings = !!campusName && !buildingID
   const location = building ? { building_id: building.building_id } : allBuildings ? { campus_id: campus } : null
   const dateCovered = date !== '' && date >= catalog.coverage_start && date <= catalog.coverage_end
   // Interpret a business date as a calendar day, independent of the device timezone.
@@ -126,15 +126,13 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
                 </Form.Item>
               </Col>
               <Col xs={24} sm={12} lg={6}>
-                <Form.Item label="教学楼" htmlFor={`${fieldId}-building`} required>
-                  <Select id={`${fieldId}-building`} aria-required value={buildingID} placeholder="请选择教学楼"
-                    options={[
-                      ...(campus ? [{ value: '', label: '不限' }] : []),
-                      ...buildings.map((item) => ({
-                        value: item.building_id,
-                        label: campus ? item.building_name : `${item.building_name} · ${item.campus_name}`,
-                      })),
-                    ]}
+                <Form.Item label="教学楼" htmlFor={`${fieldId}-building`} required={!campus}>
+                  <Select id={`${fieldId}-building`} aria-required={!campus} allowClear value={buildingID}
+                    placeholder={campus ? '留空查询全部教学楼' : '请选择教学楼'}
+                    options={buildings.map((item) => ({
+                      value: item.building_id,
+                      label: campus ? item.building_name : `${item.building_name} · ${item.campus_name}`,
+                    }))}
                     onChange={(value) => {
                       setBuildingID(value)
                       setRequest(null)
