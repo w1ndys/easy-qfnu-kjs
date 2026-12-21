@@ -86,6 +86,42 @@ export interface AppContext {
   is_stale: boolean
 }
 
+export interface AdminSession {
+  expires_at: string
+  csrf_token: string
+}
+
+export interface AdminSnapshot {
+  id: string
+  term: string
+  coverage_start: string
+  coverage_end: string
+  published_at: string
+  details_complete: boolean
+}
+
+export interface AdminRun {
+  id: string
+  trigger: string
+  state: string
+  phase: string
+  started_at: string
+  finished_at: string | null
+  matrices_total: number
+  matrices_done: number
+  details_total: number
+  details_done: number
+  details_failed: number
+  error_code: string | null
+}
+
+export interface AdminOverview {
+  snapshot: AdminSnapshot | null
+  latest_run: AdminRun | null
+  sync_enabled: boolean
+  next_sync_at?: string
+}
+
 export type Selection = {
   snapshot_id: string
   date: string
@@ -113,8 +149,8 @@ export class APIError extends Error {
   }
 }
 
-async function get<T>(path: string, signal: AbortSignal) {
-  const response = await fetch(`/api/v1/${path}`, { signal })
+async function request<T>(path: string, init: RequestInit = {}) {
+  const response = await fetch(`/api/v1/${path}`, { credentials: 'same-origin', ...init })
   const body = await response.json().catch(() => null)
   if (!response.ok) {
     let retryAfter: number | undefined
@@ -127,6 +163,10 @@ async function get<T>(path: string, signal: AbortSignal) {
   }
   if (!body?.data) throw new Error('服务响应无法读取。')
   return body as { data: T; meta: { snapshot_id?: string } }
+}
+
+async function get<T>(path: string, signal: AbortSignal) {
+  return request<T>(path, { signal })
 }
 
 export async function readContext(signal: AbortSignal) {
@@ -160,5 +200,31 @@ export async function readRoomDay(selection: DaySelection, signal: AbortSignal) 
 
 export async function readRoomDetails(selection: DetailSelection, signal: AbortSignal) {
   const response = await get<RoomDetails>(`rooms/details?${new URLSearchParams({ ...selection })}`, signal)
+  return response.data
+}
+
+export async function adminLogin(username: string, password: string) {
+  const response = await request<AdminSession>('admin/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  })
+  return response.data
+}
+
+export async function adminSession(signal: AbortSignal) {
+  const response = await request<AdminSession>('admin/session', { signal })
+  return response.data
+}
+
+export async function adminLogout(csrfToken: string) {
+  await request<{ logged_out: boolean }>('admin/session', {
+    method: 'DELETE',
+    headers: { 'X-CSRF-Token': csrfToken },
+  })
+}
+
+export async function adminOverview(signal: AbortSignal) {
+  const response = await request<AdminOverview>('admin/overview', { signal })
   return response.data
 }

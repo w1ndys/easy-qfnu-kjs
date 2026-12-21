@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/robfig/cron/v3"
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/upstream"
+	"golang.org/x/crypto/bcrypt"
 	"net/netip"
 	"os"
 	"strconv"
@@ -20,6 +21,8 @@ type Config struct {
 	PublicStaleAfter                                                         time.Duration
 	PublicRateLimitPerMinute, PublicRateLimitBurst                           int
 	PublicTrustedProxies                                                     []netip.Prefix
+	AdminUsername, AdminPasswordHash, SessionSecret                          string
+	AdminCookieSecure                                                        bool
 }
 
 func Load() (Config, error) {
@@ -58,6 +61,24 @@ func Load() (Config, error) {
 	c.PublicTrustedProxies, e = parseTrustedProxies(list(os.Getenv("PUBLIC_TRUSTED_PROXIES")))
 	if e != nil {
 		return c, e
+	}
+	c.AdminUsername = strings.TrimSpace(os.Getenv("ADMIN_USERNAME"))
+	c.AdminPasswordHash = strings.TrimSpace(os.Getenv("ADMIN_PASSWORD_HASH"))
+	c.SessionSecret = os.Getenv("SESSION_SECRET")
+	if c.AdminUsername != "" || c.AdminPasswordHash != "" || c.SessionSecret != "" {
+		if c.AdminUsername == "" || c.AdminPasswordHash == "" || c.SessionSecret == "" {
+			return c, errors.New("ADMIN_USERNAME, ADMIN_PASSWORD_HASH and SESSION_SECRET required together")
+		}
+		if _, err := bcrypt.Cost([]byte(c.AdminPasswordHash)); err != nil {
+			return c, errors.New("invalid ADMIN_PASSWORD_HASH")
+		}
+		if len(c.SessionSecret) < 32 {
+			return c, errors.New("SESSION_SECRET must be at least 32 bytes")
+		}
+	}
+	c.AdminCookieSecure, e = strconv.ParseBool(env("ADMIN_COOKIE_SECURE", "false"))
+	if e != nil {
+		return c, fmt.Errorf("invalid ADMIN_COOKIE_SECURE")
 	}
 	// Scheduling cannot override the application's fixed business timezone.
 	if strings.Contains(c.Cron, "TZ=") {

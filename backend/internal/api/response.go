@@ -56,6 +56,9 @@ const (
 	DateOutOfCoverage  ErrorCode = "date_out_of_coverage"
 	InvalidBlock       ErrorCode = "invalid_block"
 	InvalidBlockRange  ErrorCode = "invalid_block_range"
+	InvalidCredentials ErrorCode = "invalid_credentials"
+	Unauthorized       ErrorCode = "unauthorized"
+	Forbidden          ErrorCode = "forbidden"
 	RateLimited        ErrorCode = "rate_limited"
 	StorageUnavailable ErrorCode = "storage_unavailable"
 	InternalError      ErrorCode = "internal_error"
@@ -72,6 +75,9 @@ var publicErrors = map[ErrorCode]struct {
 	DateOutOfCoverage:  {http.StatusUnprocessableEntity, "查询日期超出数据覆盖范围"},
 	InvalidBlock:       {http.StatusUnprocessableEntity, "所选大节不适用于该日期"},
 	InvalidBlockRange:  {http.StatusUnprocessableEntity, "起始大节不能晚于终止大节"},
+	InvalidCredentials: {http.StatusUnauthorized, "登录失败"},
+	Unauthorized:       {http.StatusUnauthorized, "请先登录"},
+	Forbidden:          {http.StatusForbidden, "请求校验失败"},
 	RateLimited:        {http.StatusTooManyRequests, "请求过于频繁，请稍后重试"},
 	StorageUnavailable: {http.StatusServiceUnavailable, "数据暂时不可用，请稍后重试"},
 	InternalError:      {http.StatusInternalServerError, "服务内部错误"},

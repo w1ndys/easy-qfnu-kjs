@@ -65,25 +65,29 @@ func newPublicRateLimiter(cfg PublicRateLimitConfig, now func() time.Time) *Publ
 	}
 }
 
-// Middleware limits only public business API paths; health probes stay unthrottled.
+// Middleware limits only public business API paths; health probes and admin routes stay unthrottled here.
 func (l *PublicRateLimiter) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/api/v1/") {
+		if !strings.HasPrefix(r.URL.Path, "/api/v1/") || strings.HasPrefix(r.URL.Path, "/api/v1/admin/") {
 			next.ServeHTTP(w, r)
 			return
 		}
 		allowed, wait := l.allow(l.clientKey(r))
 		if !allowed {
-			seconds := int(math.Ceil(wait.Seconds()))
-			if seconds < 1 {
-				seconds = 1
-			}
-			w.Header().Set("Retry-After", strconv.Itoa(seconds))
-			WriteError(w, RateLimited)
+			writeRateLimited(w, wait)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func writeRateLimited(w http.ResponseWriter, wait time.Duration) {
+	seconds := int(math.Ceil(wait.Seconds()))
+	if seconds < 1 {
+		seconds = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	WriteError(w, RateLimited)
 }
 
 func (l *PublicRateLimiter) clientKey(r *http.Request) string {

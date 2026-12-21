@@ -77,6 +77,10 @@ PUBLIC_STALE_AFTER=168h
 
 `PUBLIC_STALE_AFTER` 默认 `168h`（1 周）；发布时间距现在超过该阈值时，`/api/v1/context` 返回 `is_stale=true`。Context 同时返回 `synced_at` 与 `details_complete`，见[上下文数据新鲜度元数据](../specs/04-query-api/context-metadata.md)。
 
+### 管理端登录与只读总览
+
+管理端需要同时配置 `ADMIN_USERNAME`、`ADMIN_PASSWORD_HASH` 与 `SESSION_SECRET`（至少 32 字节）；否则登录不可用且没有默认账号。使用 `./backend/bin/kjs admin-hash` 从终端无回显读取密码并生成 cost 12 的 bcrypt 哈希。`ADMIN_COOKIE_SECURE` 默认 `false`，HTTPS 生产部署应设为 `true`。登录页为 `/admin/login`，只读总览为 `/admin`。详细行为、接口与验收见[最小管理端第一刀](../specs/06-admin/first-slice.md)。
+
 限定楼不存在或匹配多处时整轮失败，避免误采其他楼。房间使用“来源校区 + 来源楼 + 上游房号”身份，不按名称合并或擅自跨校区去重。保留所有返回房间，不按办公室/实验室名称过滤。遇到尚无实测结构的零房间矩阵时保守失败，不用猜测的空结果清空本地数据。
 
 ### 配置独立 OCR 服务
