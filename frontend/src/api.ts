@@ -94,7 +94,7 @@ export interface DetailSelection extends DaySelection {
 }
 
 export class APIError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) {
+  constructor(readonly status: number, readonly code: string, message: string, readonly retryAfter?: number) {
     super(message)
   }
 }
@@ -103,7 +103,13 @@ async function get<T>(path: string, signal: AbortSignal) {
   const response = await fetch(`/api/v1/${path}`, { signal })
   const body = await response.json().catch(() => null)
   if (!response.ok) {
-    throw new APIError(response.status, body?.error?.code ?? '', body?.error?.message ?? '服务暂时不可用。')
+    let retryAfter: number | undefined
+    const retryHeader = response.headers.get('Retry-After')?.trim()
+    if (retryHeader && /^\d+$/.test(retryHeader)) {
+      const seconds = Number(retryHeader)
+      if (seconds > 0) retryAfter = seconds
+    }
+    throw new APIError(response.status, body?.error?.code ?? '', body?.error?.message ?? '服务暂时不可用。', retryAfter)
   }
   if (!body?.data) throw new Error('服务响应无法读取。')
   return body as { data: T; meta: { snapshot_id?: string } }

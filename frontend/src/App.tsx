@@ -36,10 +36,29 @@ function dayState(state: string) {
 }
 
 function ErrorNotice({ error, onRetry, reload }: { error: Error; onRetry: () => void; reload: () => void }) {
+  const initialWait = error instanceof APIError && error.status === 429 ? Math.max(0, Math.ceil(error.retryAfter ?? 0)) : 0
+  const [waitSeconds, setWaitSeconds] = useState(initialWait)
+  useEffect(() => {
+    const seconds = error instanceof APIError && error.status === 429 ? Math.max(0, Math.ceil(error.retryAfter ?? 0)) : 0
+    setWaitSeconds(seconds)
+    if (seconds <= 0) return
+    let remaining = seconds
+    const timer = window.setInterval(() => {
+      remaining -= 1
+      setWaitSeconds(Math.max(0, remaining))
+      if (remaining <= 0) window.clearInterval(timer)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [error])
   const needsNewSnapshot = error instanceof APIError && (error.status === 410 || error.status === 409)
-  return <Alert showIcon type="error" title="读取数据失败"
-    description={error instanceof APIError ? error.message : '请检查服务连接后重试。'}
-    action={<Button onClick={needsNewSnapshot ? reload : onRetry}>{needsNewSnapshot ? '刷新数据' : '重试'}</Button>} />
+  const rateLimited = error instanceof APIError && error.status === 429
+  const waiting = waitSeconds > 0
+  const description = waiting ? `请求过于频繁，请在 ${waitSeconds} 秒后重试。`
+    : error instanceof APIError ? error.message : '请检查服务连接后重试。'
+  const actionLabel = waiting ? `${waitSeconds} 秒后可重试` : needsNewSnapshot ? '刷新数据' : '重试'
+  return <Alert showIcon type="error" title={rateLimited ? '请求过于频繁' : '读取数据失败'}
+    description={description}
+    action={<Button disabled={waiting} onClick={needsNewSnapshot ? reload : onRetry}>{actionLabel}</Button>} />
 }
 
 export function App() {
