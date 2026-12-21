@@ -1,0 +1,216 @@
+package api
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/testdb"
+	"golang.org/x/crypto/bcrypt"
+)
+
+func adminTestConfig(t *testing.T) AdminConfig {
+	t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte("secret-pass"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return AdminConfig{
+		Username: "admin", PasswordHash: string(hash), SessionSecret: strings.Repeat("s", 32),
+		SyncCron: "0 3 * * *",
+	}
+}
+
+func adminRequest(t *testing.T, mux *http.ServeMux, method, path, body string, headers map[string]string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	request := httptest.NewRequest(method, path, reader)
+	request.Host = "admin.local"
+	if body != "" {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	request.Header.Set("Origin", "http://admin.local")
+	for key, value := range headers {
+		request.Header.Set(key, value)
+	}
+	if cookie != nil {
+		request.AddCookie(cookie)
+	}
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, request)
+	return w
+}
+
+func adminLogin(t *testing.T, mux *http.ServeMux) (*http.Cookie, string) {
+	t.Helper()
+	w := adminRequest(t, mux, http.MethodPost, "/api/v1/admin/session",
+		`{"username":"admin","password":"secret-pass"}`, nil, nil)
+	body, _ := readResponse(t, w, http.StatusOK)
+	data := body["data"].(map[string]any)
+	csrf, _ := data["csrf_token"].(string)
+	if csrf == "" || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("login response = %v headers = %v", body, w.Header())
+	}
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != adminCookieName || !cookies[0].HttpOnly ||
+		cookies[0].SameSite != http.SameSiteLaxMode || cookies[0].Secure {
+		t.Fatalf("login cookie = %+v", cookies)
+	}
+	return cookies[0], csrf
+}
+
+func TestAdminLoginSessionLogout(t *testing.T) {
+	s := testdb.Open(t)
+	mux := http.NewServeMux()
+	RegisterAdminRoutes(mux, s, adminTestConfig(t))
+
+	assertErrorCode := func(w *httptest.ResponseRecorder, status int, code ErrorCode) {
+		t.Helper()
+		body, _ := readResponse(t, w, status)
+		if body["error"].(map[string]any)["code"] != string(code) {
+			t.Fatalf("error = %v, want %s", body, code)
+		}
+	}
+	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/overview", "", nil, nil), http.StatusUnauthorized, Unauthorized)
+	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/session", "", nil, nil), http.StatusUnauthorized, Unauthorized)
+	wrong := adminRequest(t, mux, http.MethodPost, "/api/v1/admin/session",
+		`{"username":"admin","password":"wrong"}`, nil, nil)
+	assertErrorCode(wrong, http.StatusUnauthorized, InvalidCredentials)
+	if len(wrong.Result().Cookies()) != 0 {
+		t.Fatal("failed login set a cookie")
+	}
+	assertErrorCode(adminRequest(t, mux, http.MethodPost, "/api/v1/admin/session",
+		`{"username":"admin","password":"secret-pass"}`, map[string]string{"Origin": "http://evil.example"}, nil), http.StatusForbidden, Forbidden)
+
+	cookie, csrf := adminLogin(t, mux)
+	w := adminRequest(t, mux, http.MethodGet, "/api/v1/admin/session", "", nil, cookie)
+	body, _ := readResponse(t, w, http.StatusOK)
+	data := body["data"].(map[string]any)
+	if data["csrf_token"] != csrf {
+		t.Fatalf("session csrf = %v, want %q", data, csrf)
+	}
+	assertErrorCode(adminRequest(t, mux, http.MethodDelete, "/api/v1/admin/session", "", nil, cookie), http.StatusForbidden, Forbidden)
+	assertErrorCode(adminRequest(t, mux, http.MethodDelete, "/api/v1/admin/session", "",
+		map[string]string{"X-CSRF-Token": "wrong"}, cookie), http.StatusForbidden, Forbidden)
+	w = adminRequest(t, mux, http.MethodDelete, "/api/v1/admin/session", "",
+		map[string]string{"X-CSRF-Token": csrf}, cookie)
+	body, _ = readResponse(t, w, http.StatusOK)
+	if body["data"].(map[string]any)["logged_out"] != true {
+		t.Fatalf("logout response = %v", body)
+	}
+	cleared := w.Result().Cookies()
+	if len(cleared) != 1 || cleared[0].MaxAge >= 0 {
+		t.Fatalf("logout cookie = %+v", cleared)
+	}
+	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/session", "", nil, cookie), http.StatusUnauthorized, Unauthorized)
+}
+
+func TestAdminSessionExpiryAndFingerprint(t *testing.T) {
+	s := testdb.Open(t)
+	cfg := adminTestConfig(t)
+	mux := http.NewServeMux()
+	RegisterAdminRoutes(mux, s, cfg)
+	cookie, _ := adminLogin(t, mux)
+	if _, err := s.Pool.Exec(t.Context(), `UPDATE admin_sessions SET expires_at = now() - interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	w := adminRequest(t, mux, http.MethodGet, "/api/v1/admin/session", "", nil, cookie)
+	if body, _ := readResponse(t, w, http.StatusUnauthorized); body["error"].(map[string]any)["code"] != string(Unauthorized) {
+		t.Fatalf("expired session response = %v", body)
+	}
+
+	cookie, _ = adminLogin(t, mux)
+	changed := cfg
+	hash, _ := bcrypt.GenerateFromPassword([]byte("another-pass"), bcrypt.MinCost)
+	changed.PasswordHash = string(hash)
+	changedMux := http.NewServeMux()
+	RegisterAdminRoutes(changedMux, s, changed)
+	w = adminRequest(t, changedMux, http.MethodGet, "/api/v1/admin/session", "", nil, cookie)
+	if body, _ := readResponse(t, w, http.StatusUnauthorized); body["error"].(map[string]any)["code"] != string(Unauthorized) {
+		t.Fatalf("changed fingerprint response = %v", body)
+	}
+}
+
+func TestAdminSecureCookie(t *testing.T) {
+	s := testdb.Open(t)
+	cfg := adminTestConfig(t)
+	cfg.CookieSecure = true
+	mux := http.NewServeMux()
+	RegisterAdminRoutes(mux, s, cfg)
+	w := adminRequest(t, mux, http.MethodPost, "/api/v1/admin/session",
+		`{"username":"admin","password":"secret-pass"}`, nil, nil)
+	_, _ = readResponse(t, w, http.StatusOK)
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || !cookies[0].Secure {
+		t.Fatalf("secure cookie = %+v", cookies)
+	}
+}
+
+func TestAdminLoginThrottle(t *testing.T) {
+	s := testdb.Open(t)
+	mux := http.NewServeMux()
+	RegisterAdminRoutes(mux, s, adminTestConfig(t))
+	for range 5 {
+		w := adminRequest(t, mux, http.MethodPost, "/api/v1/admin/session",
+			`{"username":"admin","password":"wrong"}`, nil, nil)
+		_, _ = readResponse(t, w, http.StatusUnauthorized)
+	}
+	w := adminRequest(t, mux, http.MethodPost, "/api/v1/admin/session",
+		`{"username":"admin","password":"wrong"}`,
+		map[string]string{"X-Forwarded-For": "198.51.100.9"}, nil)
+	body, _ := readResponse(t, w, http.StatusTooManyRequests)
+	retry, err := time.ParseDuration(w.Header().Get("Retry-After") + "s")
+	if err != nil || retry <= 0 || body["error"].(map[string]any)["code"] != string(RateLimited) {
+		t.Fatalf("throttle response = %v, Retry-After = %q", body, w.Header().Get("Retry-After"))
+	}
+}
+
+func TestAdminOverview(t *testing.T) {
+	s := testdb.Open(t)
+	cfg := adminTestConfig(t)
+	mux := http.NewServeMux()
+	RegisterAdminRoutes(mux, s, cfg)
+	cookie, _ := adminLogin(t, mux)
+
+	w := adminRequest(t, mux, http.MethodGet, "/api/v1/admin/overview", "", nil, cookie)
+	body, _ := readResponse(t, w, http.StatusOK)
+	data := body["data"].(map[string]any)
+	if data["snapshot"] != nil || data["latest_run"] != nil || data["sync_enabled"] != false {
+		t.Fatalf("empty overview = %v", data)
+	}
+	if _, err := s.Pool.Exec(t.Context(), availableRoomsFixture); err != nil {
+		t.Fatal(err)
+	}
+	w = adminRequest(t, mux, http.MethodGet, "/api/v1/admin/overview", "", nil, cookie)
+	body, _ = readResponse(t, w, http.StatusOK)
+	data = body["data"].(map[string]any)
+	snapshot := data["snapshot"].(map[string]any)
+	run := data["latest_run"].(map[string]any)
+	if snapshot["id"] != fixtureID || snapshot["term"] != "2026-2027-1" ||
+		snapshot["coverage_start"] != "2026-12-07" || snapshot["coverage_end"] != "2026-12-13" ||
+		run["id"] != fixtureID || run["state"] != "succeeded" {
+		t.Fatalf("overview = %v", data)
+	}
+	text := w.Body.String()
+	for _, secret := range []string{cfg.PasswordHash, cfg.SessionSecret, cookie.Value} {
+		if strings.Contains(text, secret) {
+			t.Fatal("admin overview exposed a secret")
+		}
+	}
+	scheduled := http.NewServeMux()
+	cfg.SyncEnabled = true
+	RegisterAdminRoutes(scheduled, s, cfg)
+	w = adminRequest(t, scheduled, http.MethodGet, "/api/v1/admin/overview", "", nil, cookie)
+	body, _ = readResponse(t, w, http.StatusOK)
+	if next, _ := body["data"].(map[string]any)["next_sync_at"].(string); next == "" {
+		t.Fatal("scheduled overview missing next_sync_at")
+	} else if _, err := time.Parse(time.RFC3339, next); err != nil {
+		t.Fatalf("next_sync_at = %q: %v", next, err)
+	}
+}

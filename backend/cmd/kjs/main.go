@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,8 +16,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/term"
 )
 
 func main() {
@@ -38,12 +43,15 @@ func safeError(e error) string {
 }
 func run() error {
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "admin-hash" {
+		return runAdminHash()
+	}
 	cmd := "serve"
 	if len(args) > 0 {
 		cmd = args[0]
 	}
 	if cmd != "serve" && cmd != "migrate" && cmd != "sync" {
-		return errors.New("usage: kjs [serve|migrate|sync once|sync status|sync cancel <run-id>]")
+		return errors.New("usage: kjs [serve|migrate|sync once|sync status|sync cancel <run-id>|admin-hash]")
 	}
 	c, e := config.Load()
 	if e != nil {
@@ -131,6 +139,15 @@ func run() error {
 	}
 	mux := http.NewServeMux()
 	api.RegisterQueryRoutes(mux, s, c.PublicStaleAfter)
+	api.RegisterAdminRoutes(mux, s, api.AdminConfig{
+		Username:       c.AdminUsername,
+		PasswordHash:   c.AdminPasswordHash,
+		SessionSecret:  c.SessionSecret,
+		CookieSecure:   c.AdminCookieSecure,
+		TrustedProxies: c.PublicTrustedProxies,
+		SyncEnabled:    c.Enabled,
+		SyncCron:       c.Cron,
+	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintln(w, `{"status":"alive"}`)
@@ -171,4 +188,33 @@ func run() error {
 	e = server.Shutdown(ctx)
 	<-jobs.Done()
 	return e
+}
+
+func runAdminHash() error {
+	var password []byte
+	fd := int(os.Stdin.Fd())
+	if term.IsTerminal(fd) {
+		fmt.Fprint(os.Stderr, "管理员密码（输入不回显）：")
+		value, err := term.ReadPassword(fd)
+		fmt.Fprintln(os.Stderr)
+		if err != nil {
+			return err
+		}
+		password = value
+	} else {
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil && len(line) == 0 {
+			return err
+		}
+		password = []byte(strings.TrimRight(line, "\r\n"))
+	}
+	if len(password) == 0 || len(password) > 72 {
+		return errors.New("password must be 1-72 bytes")
+	}
+	hash, err := bcrypt.GenerateFromPassword(password, 12)
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(hash))
+	return nil
 }

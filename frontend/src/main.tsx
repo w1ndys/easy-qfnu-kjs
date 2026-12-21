@@ -3,12 +3,14 @@ import { ConfigProvider } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import dayjs from 'dayjs'
 import 'dayjs/locale/zh-cn'
-import { StrictMode } from 'react'
+import { lazy, StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import './styles.css'
 
 dayjs.locale('zh-cn')
+const AdminApp = lazy(() => import('./AdminApp'))
+const isAdmin = window.location.pathname.startsWith('/admin')
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -29,7 +31,11 @@ createRoot(document.getElementById('root')!).render(
       components: { DatePicker: { cellWidth: 32 } },
     }}>
       <QueryClientProvider client={queryClient}>
-        <App />
+        {isAdmin
+          ? <Suspense fallback={<main className="page"><section className="panel state-panel" role="status">正在加载管理端…</section></main>}>
+            <AdminApp />
+          </Suspense>
+          : <App />}
       </QueryClientProvider>
     </ConfigProvider>
   </StrictMode>,
