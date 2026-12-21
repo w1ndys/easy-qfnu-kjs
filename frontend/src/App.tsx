@@ -54,7 +54,7 @@ export function App() {
   return (
     <main className="page">
       <header className="topbar">
-        <Title className="page-title">空教室查询</Title>
+        <Title className="page-title">曲奇查空教室助手</Title>
       </header>
       {context.isPending && <LoadingPanel>正在读取数据</LoadingPanel>}
       {context.isError && <section className="panel">
