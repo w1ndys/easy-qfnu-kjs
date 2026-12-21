@@ -331,6 +331,36 @@ function ScreenContent({ data }: { data: ScreenSummary }) {
           <span>未知与缺观测不进入分母</span>
         </div>
       </section>
+      <section className="screen-panel" aria-labelledby="screen-query-buildings-title">
+        <div className="screen-panel-head">
+          <h2 id="screen-query-buildings-title">近 7 天热门查询楼栋</h2>
+          <span>共 {data.query_insights.total_searches.toLocaleString('zh-CN')} 次空教室查询</span>
+        </div>
+        <RankingBarChart items={data.query_insights.top_buildings.map((building) => ({
+          label: `${building.campus_name} · ${building.building_name}`,
+          value: building.query_count,
+        }))} color="#c89570" ariaLabel="近七天被查询最多的楼栋" empty="近 7 天暂无指定楼栋的查询记录。"
+        />
+        <div className="screen-panel-foot">
+          <span>按指定单栋楼的查询次数排序</span>
+          <span>全校区查询不归入具体楼栋</span>
+        </div>
+      </section>
+      <section className="screen-panel" aria-labelledby="screen-query-times-title">
+        <div className="screen-panel-head">
+          <h2 id="screen-query-times-title">近 7 天热门查询时段</h2>
+          <span>按查询条件中的起止时间统计</span>
+        </div>
+        <RankingBarChart items={data.query_insights.top_time_ranges.map((range) => ({
+          label: `${range.start_time}–${range.end_time}`,
+          value: range.query_count,
+        }))} color="#9c6644" ariaLabel="近七天被查询最多的时间段" empty="近 7 天暂无空教室查询时段记录。"
+        />
+        <div className="screen-panel-foot">
+          <span>仅统计用户主动发起的成功查询</span>
+          <span>不含翻页、失败请求与自动刷新</span>
+        </div>
+      </section>
     </div>
   </>
 }
@@ -537,6 +567,48 @@ function ScreenHeatmapChart({ cells }: { cells: ScreenHeatmapCell[] }) {
   }, [cells])
   if (cells.length === 0) return <div className="screen-chart-empty">当前周没有可展示的大节数据。</div>
   return <EChart option={option} className="screen-chart" label="所选教学周各大节占用率热力图" />
+}
+
+function RankingBarChart({ items, color, ariaLabel, empty }: {
+  items: { label: string; value: number }[]
+  color: string
+  ariaLabel: string
+  empty: string
+}) {
+  const option = useMemo<ChartOption>(() => {
+    const labels = items.map((item) => item.label)
+    const values = items.map((item) => item.value)
+    return {
+      animationDuration: 250,
+      tooltip: {
+        trigger: 'axis', axisPointer: { type: 'shadow' }, renderMode: 'richText',
+        formatter: (params: unknown) => {
+          const list = Array.isArray(params) ? params : [params]
+          const index = Number((list[0] as { dataIndex?: number } | undefined)?.dataIndex ?? 0)
+          const item = items[index]
+          return item ? `${item.label}\n查询 ${item.value} 次` : ''
+        },
+      },
+      grid: { left: 132, right: 34, top: 4, bottom: 18 },
+      xAxis: {
+        type: 'value', minInterval: 1,
+        axisLabel: { color: '#8a827b', fontSize: 9 },
+        splitLine: { lineStyle: { color: '#f1ede9' } },
+      },
+      yAxis: {
+        type: 'category', inverse: true, data: labels,
+        axisTick: { show: false }, axisLine: { show: false },
+        axisLabel: { color: '#57534e', fontSize: 10, width: 120, overflow: 'truncate' },
+      },
+      series: [{
+        type: 'bar', data: values, barWidth: 10,
+        itemStyle: { color, borderRadius: [0, 4, 4, 0] },
+        label: { show: true, position: 'right', color: '#57534e', fontSize: 10, formatter: '{c} 次' },
+      }],
+    }
+  }, [items, color])
+  if (items.length === 0) return <div className="screen-chart-empty">{empty}</div>
+  return <EChart option={option} className="screen-chart" label={ariaLabel} />
 }
 
 function ScreenLoading({ children }: { children: string }) {

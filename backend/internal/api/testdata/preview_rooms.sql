@@ -4,6 +4,7 @@ DELETE FROM active_snapshot WHERE snapshot_id = '74980120-5200-4000-8000-0000000
 DELETE FROM snapshots WHERE id = '74980120-5200-4000-8000-000000000001';
 DELETE FROM sync_runs WHERE id = '74980120-5200-4000-8000-000000000001';
 DELETE FROM sync_runs WHERE id IN ('74980120-5200-4000-8000-000000000002', '74980120-5200-4000-8000-000000000003');
+DELETE FROM room_query_events WHERE snapshot_id = '74980120-5200-4000-8000-000000000001';
 
 INSERT INTO sync_runs (id, trigger, state, phase, scope, term, finished_at)
 VALUES ('74980120-5200-4000-8000-000000000001', 'query_fixture', 'succeeded',
@@ -129,5 +130,32 @@ JOIN snapshot_rooms r ON r.snapshot_id = o.snapshot_id AND r.campus_id = o.campu
 JOIN snapshot_blocks b ON b.snapshot_id = o.snapshot_id AND b.weekday = o.weekday AND b.code = o.block_code
 WHERE o.snapshot_id = '74980120-5200-4000-8000-000000000001'
   AND o.detail_state = 'ready' AND r.name = '106' AND b.code = '0607';
+
+-- Synthetic recent room searches for the screen query-insights panels.
+WITH buildings(campus_id, campus_name, building_id, building_name, searches) AS (
+    VALUES
+        ('A', '样本校区', 'B1', '测试教学楼', 9),
+        ('A', '样本校区', 'B2', '测试实验楼', 6),
+        ('A', '样本校区', 'B3', '测试综合楼', 4),
+        ('B', '另一校区', 'B1', '测试教学楼', 5),
+        ('B', '另一校区', 'B2', '测试实训楼', 3),
+        ('A', '样本校区', NULL::text, NULL::text, 5)
+)
+INSERT INTO room_query_events (
+    queried_at, snapshot_id, campus_id, campus_name, building_id, building_name,
+    date, weekday, start_block, end_block, start_time, end_time, result_count, has_keyword
+)
+SELECT now() - make_interval(mins => n * 17),
+       '74980120-5200-4000-8000-000000000001',
+       campus_id, campus_name, building_id, building_name,
+       (now() AT TIME ZONE 'Asia/Shanghai')::date,
+       EXTRACT(ISODOW FROM (now() AT TIME ZONE 'Asia/Shanghai'))::smallint,
+       CASE n % 3 WHEN 0 THEN '0102' WHEN 1 THEN '030405' ELSE '0607' END,
+       CASE n % 3 WHEN 0 THEN '0102' WHEN 1 THEN '030405' ELSE '0607' END,
+       CASE n % 3 WHEN 0 THEN '08:00' WHEN 1 THEN '10:00' ELSE '14:00' END,
+       CASE n % 3 WHEN 0 THEN '09:30' WHEN 1 THEN '12:15' ELSE '15:30' END,
+       12 + n, n % 2 = 0
+FROM buildings
+CROSS JOIN LATERAL generate_series(1, searches) AS n;
 
 INSERT INTO active_snapshot (snapshot_id) VALUES ('74980120-5200-4000-8000-000000000001');

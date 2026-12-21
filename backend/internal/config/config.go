@@ -18,6 +18,7 @@ type Config struct {
 	Buildings                                                                []string
 	Enabled, AllowPartial                                                    bool
 	Interval, RequestTimeout, OCRTimeout, RunTimeout, Retention              time.Duration
+	RoomQueryRetention                                                       time.Duration
 	PublicStaleAfter                                                         time.Duration
 	PublicRateLimitPerMinute, PublicRateLimitBurst                           int
 	PublicTrustedProxies                                                     []netip.Prefix
@@ -34,7 +35,7 @@ func Load() (Config, error) {
 	for _, v := range []struct {
 		key, def string
 		out      *time.Duration
-	}{{"UPSTREAM_INTERVAL", "1s", &c.Interval}, {"UPSTREAM_TIMEOUT", "30s", &c.RequestTimeout}, {"OCR_TIMEOUT", "15s", &c.OCRTimeout}, {"SYNC_TIMEOUT", "24h", &c.RunTimeout}, {"SNAPSHOT_RETENTION", "24h", &c.Retention}, {"PUBLIC_STALE_AFTER", "168h", &c.PublicStaleAfter}} {
+	}{{"UPSTREAM_INTERVAL", "1s", &c.Interval}, {"UPSTREAM_TIMEOUT", "30s", &c.RequestTimeout}, {"OCR_TIMEOUT", "15s", &c.OCRTimeout}, {"SYNC_TIMEOUT", "24h", &c.RunTimeout}, {"SNAPSHOT_RETENTION", "24h", &c.Retention}, {"ROOM_QUERY_RETENTION", "2160h", &c.RoomQueryRetention}, {"PUBLIC_STALE_AFTER", "168h", &c.PublicStaleAfter}} {
 		*v.out, e = time.ParseDuration(env(v.key, v.def))
 		if e != nil || *v.out <= 0 {
 			return c, fmt.Errorf("invalid %s", v.key)

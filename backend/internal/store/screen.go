@@ -73,6 +73,29 @@ type ScreenRunSummary struct {
 	UpdatedAt     time.Time
 }
 
+type ScreenQueryBuilding struct {
+	SourceBuildingID string `json:"-" db:"source_building_id"`
+	CampusID         string `json:"campus_id" db:"campus_id"`
+	CampusName       string `json:"campus_name" db:"campus_name"`
+	BuildingName     string `json:"building_name" db:"building_name"`
+	QueryCount       int64  `json:"query_count" db:"query_count"`
+}
+
+type ScreenQueryTimeRange struct {
+	StartBlock string `json:"start_block" db:"start_block"`
+	EndBlock   string `json:"end_block" db:"end_block"`
+	StartTime  string `json:"start_time" db:"start_time"`
+	EndTime    string `json:"end_time" db:"end_time"`
+	QueryCount int64  `json:"query_count" db:"query_count"`
+}
+
+type ScreenQueryInsights struct {
+	WindowDays    int                    `json:"window_days"`
+	TotalSearches int64                  `json:"total_searches"`
+	TopBuildings  []ScreenQueryBuilding  `json:"top_buildings"`
+	TopTimeRanges []ScreenQueryTimeRange `json:"top_time_ranges"`
+}
+
 type ScreenSummary struct {
 	SnapshotID      string
 	Term            string
@@ -88,6 +111,7 @@ type ScreenSummary struct {
 	Buildings       []ScreenBuilding
 	Heatmap         []ScreenHeatmapCell
 	RunSummary      *ScreenRunSummary
+	QueryInsights   ScreenQueryInsights
 }
 
 func (s *Store) ReadScreenSummary(ctx context.Context, q ScreenQuery) (ScreenSummary, error) {
@@ -219,6 +243,10 @@ func (s *Store) ReadScreenSummary(ctx context.Context, q ScreenQuery) (ScreenSum
 		return summary, err
 	}
 	summary.RunSummary, err = readScreenRunSummary(ctx, tx)
+	if err != nil {
+		return summary, err
+	}
+	summary.QueryInsights, err = readScreenQueryInsights(ctx, tx)
 	if err != nil {
 		return summary, err
 	}
@@ -390,4 +418,57 @@ func readScreenRunSummary(ctx context.Context, tx pgx.Tx) (*ScreenRunSummary, er
 		return nil, err
 	}
 	return &run, nil
+}
+
+func readScreenQueryInsights(ctx context.Context, tx pgx.Tx) (ScreenQueryInsights, error) {
+	insights := ScreenQueryInsights{
+		WindowDays:    7,
+		TopBuildings:  make([]ScreenQueryBuilding, 0),
+		TopTimeRanges: make([]ScreenQueryTimeRange, 0),
+	}
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*)
+		FROM room_query_events
+		WHERE queried_at >= now() - interval '7 days'`).
+		Scan(&insights.TotalSearches); err != nil {
+		return insights, err
+	}
+
+	rows, err := tx.Query(ctx, `
+		SELECT campus_id, campus_name, building_id AS source_building_id, building_name,
+		       count(*) AS query_count
+		FROM room_query_events
+		WHERE queried_at >= now() - interval '7 days' AND building_id IS NOT NULL
+		GROUP BY campus_id, campus_name, building_id, building_name
+		ORDER BY query_count DESC, campus_id, building_id
+		LIMIT 8`)
+	if err != nil {
+		return insights, err
+	}
+	insights.TopBuildings, err = pgx.CollectRows(rows, pgx.RowToStructByName[ScreenQueryBuilding])
+	if err != nil {
+		return insights, err
+	}
+	if insights.TopBuildings == nil {
+		insights.TopBuildings = make([]ScreenQueryBuilding, 0)
+	}
+
+	rows, err = tx.Query(ctx, `
+		SELECT start_block, end_block, start_time, end_time, count(*) AS query_count
+		FROM room_query_events
+		WHERE queried_at >= now() - interval '7 days'
+		GROUP BY start_block, end_block, start_time, end_time
+		ORDER BY query_count DESC, start_time, end_time, start_block, end_block
+		LIMIT 6`)
+	if err != nil {
+		return insights, err
+	}
+	insights.TopTimeRanges, err = pgx.CollectRows(rows, pgx.RowToStructByName[ScreenQueryTimeRange])
+	if err != nil {
+		return insights, err
+	}
+	if insights.TopTimeRanges == nil {
+		insights.TopTimeRanges = make([]ScreenQueryTimeRange, 0)
+	}
+	return insights, nil
 }
