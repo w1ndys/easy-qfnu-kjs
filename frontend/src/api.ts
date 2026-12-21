@@ -28,6 +28,13 @@ export interface Room {
   campus_name: string
 }
 
+export interface RoomPage {
+  items: Room[]
+  page: number
+  page_size: number
+  total: number
+}
+
 export interface DayBlock {
   code: string
   sections: number[]
@@ -71,6 +78,8 @@ export type Selection = {
   start_block: string
   end_block: string
   q: string
+  page: number
+  page_size: number
 } & ({ building_id: string } | { campus_id: string })
 
 export interface DaySelection {
@@ -113,8 +122,10 @@ export async function readCatalog(snapshot: string, signal: AbortSignal) {
 }
 
 export async function readRooms(selection: Selection, signal: AbortSignal) {
-  const response = await get<{ items: Room[] }>(`rooms/available?${new URLSearchParams({ ...selection })}`, signal)
-  return response.data.items
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(selection)) params.set(key, String(value))
+  const response = await get<RoomPage>(`rooms/available?${params}`, signal)
+  return response.data
 }
 
 export async function readRoomDay(selection: DaySelection, signal: AbortSignal) {

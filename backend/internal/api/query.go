@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -48,7 +49,7 @@ func RegisterQueryRoutes(mux *http.ServeMux, s *store.Store) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 		defer cancel()
-		rooms, err := s.ListAvailableRooms(ctx, q)
+		result, err := s.ListAvailableRooms(ctx, q)
 		if err != nil {
 			WriteError(w, queryErrorCode(err))
 			return
@@ -57,13 +58,13 @@ func RegisterQueryRoutes(mux *http.ServeMux, s *store.Store) {
 			store.AvailableRoom
 			BuildingID string `json:"building_id"`
 		}
-		items := make([]roomItem, 0, len(rooms))
-		for _, room := range rooms {
+		items := make([]roomItem, 0, len(result.Items))
+		for _, room := range result.Items {
 			items = append(items, roomItem{room, encodeBuildingID(q.CampusID, room.SourceBuildingID)})
 		}
-		WriteData(w, q.SnapshotID.String(), struct {
-			Items []roomItem `json:"items"`
-		}{Items: items})
+		WriteData(w, q.SnapshotID.String(), Page[roomItem]{
+			Items: items, Page: q.Page, PageSize: q.PageSize, Total: result.Total,
+		})
 	})
 
 	mux.HandleFunc("GET /api/v1/rooms/day", func(w http.ResponseWriter, r *http.Request) {
@@ -76,7 +77,7 @@ func RegisterQueryRoutes(mux *http.ServeMux, s *store.Store) {
 }
 
 func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
-	var q store.AvailableRoomsQuery
+	q := store.AvailableRoomsQuery{Page: 1, PageSize: 20}
 	if len(raw) > 4096 {
 		return q, false
 	}
@@ -89,7 +90,7 @@ func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
 			return q, false
 		}
 		switch key {
-		case "snapshot_id", "date", "block", "start_block", "end_block", "campus_id", "building_id", "q":
+		case "snapshot_id", "date", "block", "start_block", "end_block", "campus_id", "building_id", "q", "page", "page_size":
 		default:
 			return q, false
 		}
@@ -122,6 +123,20 @@ func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
 			return q, false
 		}
 		q.Keyword = keyword
+	}
+	if args.Has("page") {
+		page, err := strconv.Atoi(args.Get("page"))
+		if err != nil || page < 1 {
+			return q, false
+		}
+		q.Page = page
+	}
+	if args.Has("page_size") {
+		size, err := strconv.Atoi(args.Get("page_size"))
+		if err != nil || size < 1 || size > 100 {
+			return q, false
+		}
+		q.PageSize = size
 	}
 	if args.Has("campus_id") {
 		campus := args.Get("campus_id")

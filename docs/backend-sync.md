@@ -93,7 +93,7 @@ curl http://127.0.0.1:8080/readyz
 
 SQL 位于 `backend/internal/store/migrations/001_sync.sql`。运行、快照、来源房间、大节、矩阵请求上下文、格子观测、详情记录和脱敏错误分表。矩阵按批 COPY，详情按格事务保存。`active_snapshot` 是后续查询的读取入口；只有同一快照内、所需大节均有观测且全为空闲，才能认为对应范围空闲。缺失和 unknown 不能补零。
 
-当前支持按日期和节次范围查询空闲教室、按[房名关键词](../specs/04-query-api/room-search.md)字面包含过滤空闲教室、按完整楼栋和上游房间身份查询指定日期的[全天状态](../specs/04-query-api/room-day.md)，以及查看已确认公开字段的[占用详情](../specs/04-query-api/room-details.md)。用户原文“前天状态”已按“全天状态”实现，不据此开发两天前历史查询。
+当前支持按日期和节次范围查询空闲教室、按[房名关键词](../specs/04-query-api/room-search.md)字面包含过滤空闲教室、按[分页](../specs/04-query-api/room-pagination.md)读取稳定排序结果、按完整楼栋和上游房间身份查询指定日期的[全天状态](../specs/04-query-api/room-day.md)，以及查看已确认公开字段的[占用详情](../specs/04-query-api/room-details.md)。用户原文“前天状态”已按“全天状态”实现，不据此开发两天前历史查询。
 
 ## 验证
 

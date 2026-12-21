@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, DatePicker, Drawer, Form, Input, Segmented, Select, Spin, Typography } from 'antd'
+import { Alert, Button, DatePicker, Drawer, Form, Input, Pagination, Segmented, Select, Spin, Typography } from 'antd'
 import dayjs from 'dayjs'
 import { useEffect, useId, useState } from 'react'
 import { APIError, readCatalog, readContext, readRoomDay, readRoomDetails, readRooms, type Catalog, type Room, type RoomDetails, type Selection } from './api'
 
 const { Text, Title } = Typography
 const dateFormat = 'YYYY-MM-DD'
+const pageSize = 20
 const dateModes = [
   { value: 'today', label: '今天' },
   { value: 'tomorrow', label: '明天' },
@@ -132,7 +133,16 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
     const q = value.trim()
     setKeyword(value)
     setRequest((previous) => previous && {
-      selection: { ...previous.selection, q },
+      selection: { ...previous.selection, q, page: 1 },
+      attempt: previous.attempt + 1,
+    })
+  }
+
+  function changePage(page: number) {
+    if (!request || page === request.selection.page) return
+    setSelectedRoom(null)
+    setRequest((previous) => previous && {
+      selection: { ...previous.selection, page },
       attempt: previous.attempt + 1,
     })
   }
@@ -160,7 +170,10 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
     setSelectedRoom(null)
     setKeyword('')
     setRequest((previous) => ({
-      selection: { snapshot_id: snapshot, ...location, date, start_block: startCode ?? '', end_block: endCode ?? '', q: '' },
+      selection: {
+        snapshot_id: snapshot, ...location, date, start_block: startCode ?? '', end_block: endCode ?? '',
+        q: '', page: 1, page_size: pageSize,
+      },
       attempt: (previous?.attempt ?? 0) + 1,
     }))
   }
@@ -243,7 +256,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
           <div className="results-info">
             <div className="results-title-row">
               <Title level={2} id="results-title" className="panel-title">空闲教室</Title>
-              {rooms.isSuccess && <span className="count-badge">{rooms.data.length} 间</span>}
+              {rooms.isSuccess && <span className="count-badge">{rooms.data.total} 间</span>}
             </div>
             {rooms.isSuccess && <Text type="secondary" className="result-context">
               {allBuildings ? campusName : building?.building_name} · {date} · {startBlock?.start_time}–{endBlock?.end_time}
@@ -260,10 +273,16 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
         </div>
         {rooms.isPending && <div className="state-inline" role="status"><Spin size="small" /> <Text>正在查询空闲教室…</Text></div>}
         {rooms.isError && <ErrorNotice error={rooms.error} onRetry={() => void rooms.refetch()} reload={reload} />}
-        {rooms.isSuccess && (rooms.data.length === 0
+        {rooms.isSuccess && (rooms.data.items.length === 0
           ? <div className="empty-state">这个时段没有空闲教室。</div>
-          : allBuildings ? <BuildingGroups rooms={rooms.data} onSelect={setSelectedRoom} />
-            : <RoomGrid rooms={rooms.data} onSelect={setSelectedRoom} />)}
+          : allBuildings
+            ? <BuildingGroups rooms={rooms.data.items} onSelect={setSelectedRoom}
+              paged={rooms.data.total > rooms.data.page_size} />
+            : <RoomGrid rooms={rooms.data.items} onSelect={setSelectedRoom} />)}
+        {rooms.isSuccess && rooms.data.total > rooms.data.page_size && <div className="pagination-row">
+          <Pagination size="small" showLessItems current={rooms.data.page} pageSize={rooms.data.page_size}
+            total={rooms.data.total} onChange={changePage} />
+        </div>}
       </section>}
       <RoomDayDrawer snapshot={snapshot} date={request?.selection.date ?? ''} room={selectedRoom}
         onClose={() => setSelectedRoom(null)} reload={reload} />
@@ -271,7 +290,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
   )
 }
 
-function BuildingGroups({ rooms, onSelect }: { rooms: Room[]; onSelect: (room: Room) => void }) {
+function BuildingGroups({ rooms, onSelect, paged }: { rooms: Room[]; onSelect: (room: Room) => void; paged: boolean }) {
   const buildings = new Map<string, Room[]>()
   for (const room of rooms) {
     const group = buildings.get(room.building_id)
@@ -284,7 +303,7 @@ function BuildingGroups({ rooms, onSelect }: { rooms: Room[]; onSelect: (room: R
       <section key={id} className="building-group" aria-label={group[0].building_name}>
         <div className="building-heading">
           <h3>{group[0].building_name}</h3>
-          <span>{group.length} 间</span>
+          <span>{paged ? `本页 ${group.length} 间` : `${group.length} 间`}</span>
         </div>
         <RoomGrid rooms={group} onSelect={onSelect} />
       </section>
