@@ -10,7 +10,7 @@
 - `totals`：快照内来源房间记录数；所选来源范围中房间记录数；所选日期/块的 free、occupied、composite、unknown、missing；details_unavailable。
 - `buildings`：各来源楼使用同样的状态计数，按 free 降序、来源校区和楼栋编号稳定排序；所有楼都纳入，前端可只展示前 N 项并标清。
 - `heatmap`：所选日期所在教学周内，每个日期/适用大节的观测计数与占用率；范围外日期不生成零值。
-- `run_summary`：当前运行编号、状态、阶段、矩阵/详情进度与更新时间，仅此项允许来自更新的运行元数据；不返回运行范围错误或任务明细。
+- `run_summary`：最近运行编号、状态、阶段、矩阵/详情进度与更新时间，仅此项允许来自更新的运行元数据；不返回触发方式、运行范围、错误码、失败计数或任务明细。
 
 每组状态的分母是所选来源目录中的房间记录数；`free+occupied+composite+unknown+missing = rooms_in_scope`。occupied 只统计单个已知非空闲状态；composite 单列，不重复计入 occupied。详情缺失是附加指标，不能加入状态计数分母。
 

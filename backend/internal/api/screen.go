@@ -35,6 +35,18 @@ type screenBuildingResponse struct {
 	BuildingID string `json:"building_id"`
 }
 
+type screenRunSummaryResponse struct {
+	RunID         string `json:"run_id"`
+	State         string `json:"state"`
+	Phase         string `json:"phase"`
+	MatricesTotal int    `json:"matrices_total"`
+	MatricesDone  int    `json:"matrices_done"`
+	DetailsTotal  int64  `json:"details_total"`
+	DetailsDone   int64  `json:"details_done"`
+	StartedAt     string `json:"started_at"`
+	UpdatedAt     string `json:"updated_at"`
+}
+
 func writeScreenSummary(w http.ResponseWriter, r *http.Request, s *store.Store) {
 	q, ok := parseScreenQuery(r.URL.RawQuery)
 	if !ok {
@@ -59,11 +71,22 @@ func writeScreenSummary(w http.ResponseWriter, r *http.Request, s *store.Store) 
 			BuildingID:     encodeBuildingID(building.CampusID, building.SourceBuildingID),
 		})
 	}
+	var runSummary *screenRunSummaryResponse
+	if summary.RunSummary != nil {
+		runSummary = &screenRunSummaryResponse{
+			RunID: summary.RunSummary.ID, State: summary.RunSummary.State, Phase: summary.RunSummary.Phase,
+			MatricesTotal: summary.RunSummary.MatricesTotal, MatricesDone: summary.RunSummary.MatricesDone,
+			DetailsTotal: summary.RunSummary.DetailsTotal, DetailsDone: summary.RunSummary.DetailsDone,
+			StartedAt: summary.RunSummary.StartedAt.UTC().Format(time.RFC3339),
+			UpdatedAt: summary.RunSummary.UpdatedAt.UTC().Format(time.RFC3339),
+		}
+	}
 	WriteData(w, summary.SnapshotID, struct {
-		Selection screenSelectionResponse   `json:"selection"`
-		Totals    store.ScreenTotals        `json:"totals"`
-		Buildings []screenBuildingResponse  `json:"buildings"`
-		Heatmap   []store.ScreenHeatmapCell `json:"heatmap"`
+		Selection  screenSelectionResponse   `json:"selection"`
+		Totals     store.ScreenTotals        `json:"totals"`
+		Buildings  []screenBuildingResponse  `json:"buildings"`
+		Heatmap    []store.ScreenHeatmapCell `json:"heatmap"`
+		RunSummary *screenRunSummaryResponse `json:"run_summary"`
 	}{
 		Selection: screenSelectionResponse{
 			SnapshotID:      summary.SnapshotID,
@@ -80,9 +103,10 @@ func writeScreenSummary(w http.ResponseWriter, r *http.Request, s *store.Store) 
 			},
 			CampusID: summary.CampusID, CampusName: summary.CampusName,
 		},
-		Totals:    summary.Totals,
-		Buildings: buildings,
-		Heatmap:   summary.Heatmap,
+		Totals:     summary.Totals,
+		Buildings:  buildings,
+		Heatmap:    summary.Heatmap,
+		RunSummary: runSummary,
 	})
 }
 

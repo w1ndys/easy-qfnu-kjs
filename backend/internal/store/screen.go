@@ -61,6 +61,18 @@ type ScreenHeatmapCell struct {
 	OccupancyRate *float64    `json:"occupancy_rate"`
 }
 
+type ScreenRunSummary struct {
+	ID            string
+	State         string
+	Phase         string
+	MatricesTotal int
+	MatricesDone  int
+	DetailsTotal  int64
+	DetailsDone   int64
+	StartedAt     time.Time
+	UpdatedAt     time.Time
+}
+
 type ScreenSummary struct {
 	SnapshotID      string
 	Term            string
@@ -75,6 +87,7 @@ type ScreenSummary struct {
 	Totals          ScreenTotals
 	Buildings       []ScreenBuilding
 	Heatmap         []ScreenHeatmapCell
+	RunSummary      *ScreenRunSummary
 }
 
 func (s *Store) ReadScreenSummary(ctx context.Context, q ScreenQuery) (ScreenSummary, error) {
@@ -202,6 +215,10 @@ func (s *Store) ReadScreenSummary(ctx context.Context, q ScreenQuery) (ScreenSum
 		return summary, err
 	}
 	summary.Heatmap, err = readScreenHeatmap(ctx, tx, q, coverageStart, coverageEnd)
+	if err != nil {
+		return summary, err
+	}
+	summary.RunSummary, err = readScreenRunSummary(ctx, tx)
 	if err != nil {
 		return summary, err
 	}
@@ -350,4 +367,27 @@ func readScreenHeatmap(ctx context.Context, tx pgx.Tx, q ScreenQuery, coverageSt
 		cells = append(cells, cell)
 	}
 	return cells, rows.Err()
+}
+
+func readScreenRunSummary(ctx context.Context, tx pgx.Tx) (*ScreenRunSummary, error) {
+	var run ScreenRunSummary
+	err := tx.QueryRow(ctx, `
+		SELECT id::text, state, phase,
+		       matrices_total, matrices_done, details_total, details_done,
+		       started_at, updated_at
+		FROM sync_runs
+		ORDER BY started_at DESC, id DESC
+		LIMIT 1`).
+		Scan(
+			&run.ID, &run.State, &run.Phase,
+			&run.MatricesTotal, &run.MatricesDone, &run.DetailsTotal, &run.DetailsDone,
+			&run.StartedAt, &run.UpdatedAt,
+		)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &run, nil
 }
