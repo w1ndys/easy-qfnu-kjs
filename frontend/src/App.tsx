@@ -55,6 +55,7 @@ export function App() {
     <main className="page">
       <header className="topbar">
         <Title className="page-title">曲奇查空教室助手</Title>
+        <Text className="page-subtitle">本服务由微信公众号「曲奇味卷卷」提供技术支持</Text>
       </header>
       {context.isPending && <LoadingPanel>正在读取数据</LoadingPanel>}
       {context.isError && <section className="panel">

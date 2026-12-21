@@ -25,12 +25,12 @@ body { margin: 0; color: var(--text); background: #f5f5f4; }
 
 .topbar {
   display: flex;
-  flex-direction: row;
-  align-items: baseline;
-  gap: 8px;
+  flex-direction: column;
+  gap: 2px;
   margin-bottom: 10px;
 }
 .page-title { margin: 0 !important; font-size: clamp(1.25rem, 4vw, 1.6rem) !important; line-height: 1.2 !important; }
+.page-subtitle { color: var(--muted); font-size: 0.72rem; line-height: 1.4; }
 
 .content-stack { display: flex; flex-direction: column; gap: 10px; }
 .panel {
@@ -196,7 +196,7 @@ body { margin: 0; color: var(--text); background: #f5f5f4; }
 }
 
 @media (min-width: 1024px) {
-  .topbar { gap: 10px; margin-bottom: 12px; }
+  .topbar { margin-bottom: 12px; }
   .page-title { font-size: 1.6rem !important; }
   .filters-grid { grid-template-columns: 0.95fr 1.2fr 1.55fr 1.15fr 1.2fr auto; }
   .query-action .submit-button { width: auto; min-width: 110px; padding-inline: 16px; }
