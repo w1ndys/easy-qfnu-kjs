@@ -20,8 +20,10 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ConfigProvider locale={zhCN} theme={{
       token: {
-        colorPrimary: '#175b75', colorText: '#182f3b', colorBorder: '#b9cbd2',
-        borderRadius: 8, controlHeight: 44,
+        colorPrimary: '#9c6644', colorPrimaryHover: '#855637', colorPrimaryActive: '#6f462b',
+        colorText: '#1c1917', colorTextSecondary: '#78716c',
+        colorBorder: '#d6d3d1', colorBgLayout: '#f5f5f4',
+        borderRadius: 10, controlHeight: 44,
         fontFamily: 'Inter, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif',
       },
       components: { DatePicker: { cellWidth: 32 } },
