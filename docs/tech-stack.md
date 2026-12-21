@@ -18,7 +18,7 @@
 | 图表 | ECharts | 数据大屏图表、热力图、占用分布与进度展示 |
 | 部署 | Nginx + Go 服务 + PostgreSQL，Docker Compose 编排 | Nginx 托管前端并反向代理 API，Go 提供业务服务 |
 
-数据库采用 PostgreSQL；此前提出的 SQLite 建议未采用。后端本轮已锁定 Go 1.26.10、goquery 1.14.0、pgx 5.13.0、cron/v3 3.0.1，并在 PostgreSQL 18.7 上验证。Node.js 和前端依赖在后续前端工程阶段锁定。
+数据库采用 PostgreSQL；此前提出的 SQLite 建议未采用。后端本轮已锁定 Go 1.26.10、goquery 1.14.0、pgx 5.13.0、cron/v3 3.0.1，并在 PostgreSQL 18.7 上验证。前端已锁定 React 19.3.1、TypeScript 7.0.2、Vite 8.4.2、Ant Design 6.7.3、TanStack Query 5.108.7、dayjs 1.11.23 与 ECharts 6.1.0。
 
 ## 随选型确定的实现方向
 
@@ -32,6 +32,6 @@
 
 ## 详细设计的归属
 
-完整产品草案见 [prd.md](prd.md)，实现顺序见 [specs/README.md](../specs/README.md)。表结构和同步切换由 spec 03 维护，查询契约由 04 维护，管理鉴权由 06 维护，大屏口径由 07 维护，备份与生产验收由 08 维护；其中后端工程、上游客户端和同步已实现，实际契约与验证见 [backend-sync.md](backend-sync.md)；查询/前端/管理/大屏/生产仍未实现，不能写成已验证功能或性能。
+完整产品草案见 [prd.md](prd.md)，实现顺序见 [specs/README.md](../specs/README.md)。表结构和同步切换由 spec 03 维护，查询契约由 04 维护，管理鉴权由 06 维护，大屏口径由 07 维护，备份与生产验收由 08 维护；后端、公开查询、管理端和数据大屏已按各 spec 推进，生产交付与最终性能验收仍未完成。
 
 已有同步范围和上游规则见 [sync-scope.md](sync-scope.md)、[upstream-api.md](upstream-api.md)。独立 legacy 仓库和当前生产服务保持不动。
