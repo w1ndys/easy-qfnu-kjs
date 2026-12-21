@@ -272,11 +272,12 @@ func screenBaselineFor(t *testing.T, s *store.Store, date time.Time, block, camp
 }
 
 type screenPayload struct {
-	Selection  screenSelectionResponse
-	Totals     store.ScreenTotals
-	Buildings  []screenBuildingResponse
-	Heatmap    []store.ScreenHeatmapCell
-	RunSummary *screenRunSummaryResponse
+	Selection     screenSelectionResponse
+	Totals        store.ScreenTotals
+	Buildings     []screenBuildingResponse
+	Heatmap       []store.ScreenHeatmapCell
+	RunSummary    *screenRunSummaryResponse
+	QueryInsights screenQueryInsightsResponse
 }
 
 func readScreenSummary(t *testing.T, w *httptest.ResponseRecorder, wantStatus int) (screenPayload, map[string]any) {
@@ -287,11 +288,12 @@ func readScreenSummary(t *testing.T, w *httptest.ResponseRecorder, wantStatus in
 	}
 	var decoded struct {
 		Data struct {
-			Selection  screenSelectionResponse   `json:"selection"`
-			Totals     store.ScreenTotals        `json:"totals"`
-			Buildings  []screenBuildingResponse  `json:"buildings"`
-			Heatmap    []store.ScreenHeatmapCell `json:"heatmap"`
-			RunSummary *screenRunSummaryResponse `json:"run_summary"`
+			Selection     screenSelectionResponse     `json:"selection"`
+			Totals        store.ScreenTotals          `json:"totals"`
+			Buildings     []screenBuildingResponse    `json:"buildings"`
+			Heatmap       []store.ScreenHeatmapCell   `json:"heatmap"`
+			RunSummary    *screenRunSummaryResponse   `json:"run_summary"`
+			QueryInsights screenQueryInsightsResponse `json:"query_insights"`
 		} `json:"data"`
 	}
 	raw, err := json.Marshal(body)
@@ -304,7 +306,7 @@ func readScreenSummary(t *testing.T, w *httptest.ResponseRecorder, wantStatus in
 	data, _ := body["data"].(map[string]any)
 	return screenPayload{
 		Selection: decoded.Data.Selection, Totals: decoded.Data.Totals, Buildings: decoded.Data.Buildings,
-		Heatmap: decoded.Data.Heatmap, RunSummary: decoded.Data.RunSummary,
+		Heatmap: decoded.Data.Heatmap, RunSummary: decoded.Data.RunSummary, QueryInsights: decoded.Data.QueryInsights,
 	}, data
 }
 
@@ -374,7 +376,7 @@ func TestScreenSummaryPostgres(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := adminRequest(t, mux, http.MethodGet, tc.path, "", nil, nil)
 			payload, data := readScreenSummary(t, w, http.StatusOK)
-			if len(data) != 5 || !reflect.DeepEqual(payload.Selection, screenSelectionResponse{
+			if len(data) != 6 || !reflect.DeepEqual(payload.Selection, screenSelectionResponse{
 				SnapshotID: screenFixtureID, Term: "2026-2027-1", SyncedAt: "2026-12-07T04:00:00Z",
 				CoverageStart: "2026-12-07", CoverageEnd: "2026-12-10", DetailsComplete: false,
 				Date: "2026-12-07", Weekday: 1,
@@ -393,6 +395,10 @@ func TestScreenSummaryPostgres(t *testing.T) {
 			}
 			if !reflect.DeepEqual(payload.RunSummary, expectedRun) {
 				t.Fatalf("run summary = %+v, want %+v", payload.RunSummary, expectedRun)
+			}
+			if payload.QueryInsights.WindowDays != 7 || payload.QueryInsights.TotalSearches != 0 ||
+				len(payload.QueryInsights.TopBuildings) != 0 || len(payload.QueryInsights.TopTimeRanges) != 0 {
+				t.Fatalf("empty query insights = %+v", payload.QueryInsights)
 			}
 			runJSON, _ := json.Marshal(payload.RunSummary)
 			for _, forbidden := range []string{"trigger", "scope", "error_code", "details_failed", "2026-2027-2"} {
@@ -472,5 +478,59 @@ func TestScreenSummaryPostgres(t *testing.T) {
 		terminalPayload.RunSummary.DetailsDone != 43 ||
 		terminalPayload.RunSummary.UpdatedAt != "2026-12-07T05:06:00Z" {
 		t.Fatalf("terminal run summary = %+v", terminalPayload)
+	}
+}
+
+func TestScreenQueryInsights(t *testing.T) {
+	s := testdb.Open(t)
+	if _, err := s.Pool.Exec(t.Context(), screenSummaryFixture); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(t.Context(), `
+		INSERT INTO room_query_events (
+			queried_at, snapshot_id, campus_id, campus_name, building_id, building_name,
+			date, weekday, start_block, end_block, start_time, end_time, result_count, has_keyword
+		) VALUES
+		  (now() - interval '8 days', $1, 'A', '样本校区', 'B1', '测试教学楼',
+		   '2026-12-07', 1, '0102', '0102', '08:00', '09:30', 9, false),
+		  (now() - interval '1 day', $1, 'A', '样本校区', 'B1', '测试教学楼',
+		   '2026-12-07', 1, '0102', '0102', '08:00', '09:30', 2, true),
+		  (now() - interval '2 days', $1, 'A', '样本校区', 'B1', '测试教学楼',
+		   '2026-12-08', 2, '0102', '0102', '08:00', '09:30', 4, false),
+		  (now() - interval '1 day', $1, 'B', '另一校区', 'B1', '测试教学楼',
+		   '2026-12-07', 1, '0102', '0102', '08:00', '09:30', 1, false),
+		  (now() - interval '2 days', $1, 'B', '另一校区', 'B1', '测试教学楼',
+		   '2026-12-08', 2, '0102', '0102', '08:00', '09:30', 1, false),
+		  (now() - interval '1 day', $1, 'A', '样本校区', 'B2', '测试实验楼',
+		   '2026-12-07', 1, '030405', '030405', '10:00', '12:15', 3, false),
+		  (now() - interval '1 day', $1, 'A', '样本校区', NULL, NULL,
+		   '2026-12-07', 1, '030405', '030405', '10:00', '12:15', 5, false)`,
+		screenFixtureID); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	RegisterQueryRoutes(mux, s)
+
+	for _, path := range []string{screenURL, screenURL + "&campus_id=A"} {
+		payload, data := readScreenSummary(t,
+			adminRequest(t, mux, http.MethodGet, path, "", nil, nil), http.StatusOK)
+		if len(data) != 6 || payload.QueryInsights.WindowDays != 7 || payload.QueryInsights.TotalSearches != 6 {
+			t.Fatalf("query insights for %s = %+v", path, payload.QueryInsights)
+		}
+		buildings := payload.QueryInsights.TopBuildings
+		if len(buildings) != 3 ||
+			buildings[0].CampusID != "A" || buildings[0].SourceBuildingID != "" ||
+			buildings[0].BuildingID != encodeBuildingID("A", "B1") || buildings[0].QueryCount != 2 ||
+			buildings[1].CampusID != "B" || buildings[1].BuildingID != encodeBuildingID("B", "B1") ||
+			buildings[1].QueryCount != 2 ||
+			buildings[2].BuildingID != encodeBuildingID("A", "B2") || buildings[2].QueryCount != 1 {
+			t.Fatalf("top buildings = %+v", buildings)
+		}
+		ranges := payload.QueryInsights.TopTimeRanges
+		if len(ranges) != 2 ||
+			ranges[0].StartTime != "08:00" || ranges[0].EndTime != "09:30" || ranges[0].QueryCount != 4 ||
+			ranges[1].StartTime != "10:00" || ranges[1].EndTime != "12:15" || ranges[1].QueryCount != 2 {
+			t.Fatalf("top time ranges = %+v", ranges)
+		}
 	}
 }

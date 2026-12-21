@@ -84,12 +84,28 @@ JOIN matrix_jobs matrix
  AND matrix.campus_id = computed.campus_id
  AND matrix.building_id = computed.building_id
  AND matrix.week = 1;
+INSERT INTO room_query_events (
+    queried_at, snapshot_id, campus_id, campus_name, building_id, building_name,
+    date, weekday, start_block, end_block, start_time, end_time, result_count, has_keyword
+)
+SELECT now() - make_interval(mins => n % 10079),
+       'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'A', '基准校区',
+       CASE WHEN n % 5 = 0 THEN NULL ELSE 'B' || lpad(((n % 100) + 1)::text, 3, '0') END,
+       CASE WHEN n % 5 = 0 THEN NULL ELSE '基准楼' || lpad(((n % 100) + 1)::text, 3, '0') END,
+       DATE '2026-12-21', 1,
+       CASE WHEN n % 2 = 0 THEN '0102' ELSE '030405' END,
+       CASE WHEN n % 2 = 0 THEN '0102' ELSE '030405' END,
+       CASE WHEN n % 2 = 0 THEN '08:00' ELSE '10:00' END,
+       CASE WHEN n % 2 = 0 THEN '09:30' ELSE '12:15' END,
+       n % 100, n % 3 = 0
+FROM generate_series(1, 20000) AS n;
 INSERT INTO active_snapshot (snapshot_id)
 VALUES ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee');
 ANALYZE snapshot_rooms;
 ANALYZE snapshot_blocks;
 ANALYZE matrix_jobs;
 ANALYZE observations;
+ANALYZE room_query_events;
 `
 
 func BenchmarkReadScreenSummary(b *testing.B) {
@@ -113,7 +129,8 @@ func BenchmarkReadScreenSummary(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		if summary.Totals.RoomsInScope != 10_000 || len(summary.Buildings) != 100 || len(summary.Heatmap) != 35 {
+		if summary.Totals.RoomsInScope != 10_000 || len(summary.Buildings) != 100 ||
+			len(summary.Heatmap) != 35 || summary.QueryInsights.TotalSearches != 20_000 {
 			b.Fatalf("unexpected benchmark result: %+v", summary.Totals)
 		}
 	}

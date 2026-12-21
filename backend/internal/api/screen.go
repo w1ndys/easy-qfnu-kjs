@@ -47,6 +47,18 @@ type screenRunSummaryResponse struct {
 	UpdatedAt     string `json:"updated_at"`
 }
 
+type screenQueryBuildingResponse struct {
+	store.ScreenQueryBuilding
+	BuildingID string `json:"building_id"`
+}
+
+type screenQueryInsightsResponse struct {
+	WindowDays    int                           `json:"window_days"`
+	TotalSearches int64                         `json:"total_searches"`
+	TopBuildings  []screenQueryBuildingResponse `json:"top_buildings"`
+	TopTimeRanges []store.ScreenQueryTimeRange  `json:"top_time_ranges"`
+}
+
 func writeScreenSummary(w http.ResponseWriter, r *http.Request, s *store.Store) {
 	q, ok := parseScreenQuery(r.URL.RawQuery)
 	if !ok {
@@ -81,12 +93,20 @@ func writeScreenSummary(w http.ResponseWriter, r *http.Request, s *store.Store) 
 			UpdatedAt: summary.RunSummary.UpdatedAt.UTC().Format(time.RFC3339),
 		}
 	}
+	queryBuildings := make([]screenQueryBuildingResponse, 0, len(summary.QueryInsights.TopBuildings))
+	for _, building := range summary.QueryInsights.TopBuildings {
+		queryBuildings = append(queryBuildings, screenQueryBuildingResponse{
+			ScreenQueryBuilding: building,
+			BuildingID:          encodeBuildingID(building.CampusID, building.SourceBuildingID),
+		})
+	}
 	WriteData(w, summary.SnapshotID, struct {
-		Selection  screenSelectionResponse   `json:"selection"`
-		Totals     store.ScreenTotals        `json:"totals"`
-		Buildings  []screenBuildingResponse  `json:"buildings"`
-		Heatmap    []store.ScreenHeatmapCell `json:"heatmap"`
-		RunSummary *screenRunSummaryResponse `json:"run_summary"`
+		Selection     screenSelectionResponse     `json:"selection"`
+		Totals        store.ScreenTotals          `json:"totals"`
+		Buildings     []screenBuildingResponse    `json:"buildings"`
+		Heatmap       []store.ScreenHeatmapCell   `json:"heatmap"`
+		RunSummary    *screenRunSummaryResponse   `json:"run_summary"`
+		QueryInsights screenQueryInsightsResponse `json:"query_insights"`
 	}{
 		Selection: screenSelectionResponse{
 			SnapshotID:      summary.SnapshotID,
@@ -107,6 +127,10 @@ func writeScreenSummary(w http.ResponseWriter, r *http.Request, s *store.Store) 
 		Buildings:  buildings,
 		Heatmap:    summary.Heatmap,
 		RunSummary: runSummary,
+		QueryInsights: screenQueryInsightsResponse{
+			WindowDays: summary.QueryInsights.WindowDays, TotalSearches: summary.QueryInsights.TotalSearches,
+			TopBuildings: queryBuildings, TopTimeRanges: summary.QueryInsights.TopTimeRanges,
+		},
 	})
 }
 

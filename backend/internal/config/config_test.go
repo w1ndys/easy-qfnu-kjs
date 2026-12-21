@@ -9,10 +9,10 @@ import (
 )
 
 func TestSchedulingRequiresCredentialsAndOCR(t *testing.T) {
-	for _, key := range []string{"SYNC_BUILDINGS", "JW_USERNAME", "JW_PASSWORD", "OCR_BASE_URL", "SYNC_ENABLED", "SYNC_CRON", "UPSTREAM_INTERVAL", "UPSTREAM_TIMEOUT", "OCR_TIMEOUT", "SYNC_TIMEOUT", "SNAPSHOT_RETENTION", "SYNC_ALLOW_PARTIAL", "PUBLIC_RATE_LIMIT_PER_MINUTE", "PUBLIC_RATE_LIMIT_BURST", "PUBLIC_TRUSTED_PROXIES", "PUBLIC_STALE_AFTER", "ADMIN_USERNAME", "ADMIN_PASSWORD_HASH", "SESSION_SECRET", "ADMIN_COOKIE_SECURE"} {
+	for _, key := range []string{"SYNC_BUILDINGS", "JW_USERNAME", "JW_PASSWORD", "OCR_BASE_URL", "SYNC_ENABLED", "SYNC_CRON", "UPSTREAM_INTERVAL", "UPSTREAM_TIMEOUT", "OCR_TIMEOUT", "SYNC_TIMEOUT", "SNAPSHOT_RETENTION", "ROOM_QUERY_RETENTION", "SYNC_ALLOW_PARTIAL", "PUBLIC_RATE_LIMIT_PER_MINUTE", "PUBLIC_RATE_LIMIT_BURST", "PUBLIC_TRUSTED_PROXIES", "PUBLIC_STALE_AFTER", "ADMIN_USERNAME", "ADMIN_PASSWORD_HASH", "SESSION_SECRET", "ADMIN_COOKIE_SECURE"} {
 		t.Setenv(key, "")
 	}
-	for key, value := range map[string]string{"DATABASE_URL": "postgres://example.invalid/test", "SYNC_ENABLED": "false", "SYNC_CRON": "0 3 * * *", "UPSTREAM_INTERVAL": "1s", "UPSTREAM_TIMEOUT": "30s", "OCR_TIMEOUT": "15s", "SYNC_TIMEOUT": "24h", "SNAPSHOT_RETENTION": "24h", "SYNC_ALLOW_PARTIAL": "false", "PUBLIC_RATE_LIMIT_PER_MINUTE": "60", "PUBLIC_RATE_LIMIT_BURST": "10", "PUBLIC_TRUSTED_PROXIES": "", "PUBLIC_STALE_AFTER": "168h", "ADMIN_USERNAME": "", "ADMIN_PASSWORD_HASH": "", "SESSION_SECRET": "", "ADMIN_COOKIE_SECURE": "false"} {
+	for key, value := range map[string]string{"DATABASE_URL": "postgres://example.invalid/test", "SYNC_ENABLED": "false", "SYNC_CRON": "0 3 * * *", "UPSTREAM_INTERVAL": "1s", "UPSTREAM_TIMEOUT": "30s", "OCR_TIMEOUT": "15s", "SYNC_TIMEOUT": "24h", "SNAPSHOT_RETENTION": "24h", "ROOM_QUERY_RETENTION": "2160h", "SYNC_ALLOW_PARTIAL": "false", "PUBLIC_RATE_LIMIT_PER_MINUTE": "60", "PUBLIC_RATE_LIMIT_BURST": "10", "PUBLIC_TRUSTED_PROXIES": "", "PUBLIC_STALE_AFTER": "168h", "ADMIN_USERNAME": "", "ADMIN_PASSWORD_HASH": "", "SESSION_SECRET": "", "ADMIN_COOKIE_SECURE": "false"} {
 		t.Setenv(key, value)
 	}
 	c, e := Load()
@@ -43,7 +43,7 @@ func TestSchedulingRequiresCredentialsAndOCR(t *testing.T) {
 	}
 	t.Setenv("SYNC_CRON", "0 3 * * *")
 	c, e = Load()
-	if e != nil || c.PublicRateLimitPerMinute != 60 || c.PublicRateLimitBurst != 10 || len(c.PublicTrustedProxies) != 0 || c.PublicStaleAfter != 7*24*time.Hour {
+	if e != nil || c.RoomQueryRetention != 90*24*time.Hour || c.PublicRateLimitPerMinute != 60 || c.PublicRateLimitBurst != 10 || len(c.PublicTrustedProxies) != 0 || c.PublicStaleAfter != 7*24*time.Hour {
 		t.Fatalf("public rate limit defaults = %+v, %v", c, e)
 	}
 	for key, value := range map[string]string{"PUBLIC_RATE_LIMIT_PER_MINUTE": "0", "PUBLIC_RATE_LIMIT_BURST": "bad", "PUBLIC_TRUSTED_PROXIES": "not-an-ip", "PUBLIC_STALE_AFTER": "bad"} {

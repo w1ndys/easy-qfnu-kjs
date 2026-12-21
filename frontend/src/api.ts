@@ -157,12 +157,36 @@ export interface ScreenRunSummary {
   updated_at: string
 }
 
+export interface ScreenQueryBuilding {
+  building_id: string
+  campus_id: string
+  campus_name: string
+  building_name: string
+  query_count: number
+}
+
+export interface ScreenQueryTimeRange {
+  start_block: string
+  end_block: string
+  start_time: string
+  end_time: string
+  query_count: number
+}
+
+export interface ScreenQueryInsights {
+  window_days: number
+  total_searches: number
+  top_buildings: ScreenQueryBuilding[]
+  top_time_ranges: ScreenQueryTimeRange[]
+}
+
 export interface ScreenSummary {
   selection: ScreenSelectionData
   totals: ScreenTotals
   buildings: ScreenBuilding[]
   heatmap: ScreenHeatmapCell[]
   run_summary: ScreenRunSummary | null
+  query_insights: ScreenQueryInsights
 }
 
 export interface ScreenFilters {

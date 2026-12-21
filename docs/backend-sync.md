@@ -62,6 +62,7 @@ curl http://127.0.0.1:8080/readyz
 | `SYNC_CRON` | `0 3 * * *`，Asia/Shanghai；开启后等下一次计划，不在启动时立即全量 |
 | `SYNC_ALLOW_PARTIAL` | `false`；详情失败时默认不发布。显式 true 才允许完整矩阵带 unavailable 详情发布 |
 | `SNAPSHOT_RETENTION` | `24h`；清理旧快照和失败候选，排除当前快照与活动轮次 |
+| `ROOM_QUERY_RETENTION` | `2160h`（90 天）；清理大屏查询热度使用的空教室查询事件 |
 
 `OCR_BASE_URL`、`SYNC_BUILDINGS`、`SYNC_ENABLED`、`SYNC_CRON` 和 `UPSTREAM_INTERVAL` 可由管理员在 WebUI 保存覆盖；优先级为 WebUI 保存值、环境变量、代码默认值。其余启动参数和教务凭据不由 WebUI 编辑。
 

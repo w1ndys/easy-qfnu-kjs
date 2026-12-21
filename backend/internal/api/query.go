@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -51,6 +52,18 @@ func RegisterQueryRoutes(mux *http.ServeMux, s *store.Store, staleAfter ...time.
 		if err != nil {
 			WriteError(w, queryErrorCode(err))
 			return
+		}
+		if q.Page == 1 {
+			recordCtx, recordCancel := context.WithTimeout(r.Context(), time.Second)
+			err = s.RecordRoomQuery(recordCtx, store.RoomQueryEvent{
+				SnapshotID: q.SnapshotID, Date: q.Date, CampusID: q.CampusID, BuildingID: q.BuildingID,
+				StartBlock: q.StartBlock, EndBlock: q.EndBlock,
+				ResultCount: result.Total, HasKeyword: q.Keyword != "",
+			})
+			recordCancel()
+			if err != nil {
+				slog.Warn("room query analytics write failed")
+			}
 		}
 		type roomItem struct {
 			store.AvailableRoom

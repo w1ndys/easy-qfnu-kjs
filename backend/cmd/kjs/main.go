@@ -151,6 +151,20 @@ func run() error {
 		return runtimeconfig.ValidateSync(c, view.Settings)
 	}
 	cronSvc := cron.New(cron.WithLocation(upstream.Shanghai), cron.WithChain(cron.SkipIfStillRunning(cron.DefaultLogger), cron.Recover(cron.DefaultLogger)))
+	pruneRoomQueries := func() {
+		ctx, cancel := context.WithTimeout(root, 10*time.Second)
+		defer cancel()
+		removed, err := s.PruneRoomQueryEvents(ctx, c.RoomQueryRetention)
+		if err != nil {
+			slog.Warn("room query analytics cleanup failed")
+		} else if removed > 0 {
+			slog.Info("room query analytics pruned", "rows", removed)
+		}
+	}
+	pruneRoomQueries()
+	if _, err := cronSvc.AddFunc("20 4 * * *", pruneRoomQueries); err != nil {
+		slog.Warn("room query analytics cleanup not scheduled")
+	}
 	var cronMu sync.Mutex
 	var cronEntry cron.EntryID
 	var hasCron bool
