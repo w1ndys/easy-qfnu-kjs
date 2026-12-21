@@ -38,9 +38,10 @@ task build
 curl http://127.0.0.1:8080/healthz
 curl http://127.0.0.1:8080/readyz
 ./backend/bin/kjs sync status
+./backend/bin/kjs version
 ```
 
-`healthz` 表示进程存活；数据库不可用时 `readyz` 返回 503。HTTP 另提供读取已发布快照的[单大节空闲教室查询](../specs/04-query-api/available-rooms.md)。
+`version` 输出构建版本、Git SHA 与 UTC 构建时间，不需要数据库或教务配置。`healthz` 表示进程存活；数据库不可用时 `readyz` 返回 503。HTTP 另提供读取已发布快照的[单大节空闲教室查询](../specs/04-query-api/available-rooms.md)。
 
 ## 同步配置
 
