@@ -326,3 +326,26 @@ func TestInvalidScopeAndExpiredCandidate(t *testing.T) {
 		t.Fatal("expired candidate published")
 	}
 }
+
+func TestStartManualBackgroundAndBusyConflict(t *testing.T) {
+	s := testdb.Open(t)
+	block := make(chan struct{})
+	source := &fakeSource{block: block, entered: make(chan struct{})}
+	svc := service(s, source)
+	id, err := svc.StartManual(context.Background(), "manual")
+	if err != nil || id == "" {
+		t.Fatalf("StartManual = %q, %v", id, err)
+	}
+	<-source.entered
+	if _, err := svc.StartManual(context.Background(), "manual"); !errors.Is(err, store.ErrBusy) {
+		t.Fatalf("second StartManual error = %v, want busy", err)
+	}
+	close(block)
+	deadline := time.Now().Add(5 * time.Second)
+	for state(t, s, id) == "running" && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := state(t, s, id); got != "succeeded" {
+		t.Fatalf("manual run state = %q", got)
+	}
+}

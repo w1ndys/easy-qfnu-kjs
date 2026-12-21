@@ -147,6 +147,8 @@ func run() error {
 		TrustedProxies: c.PublicTrustedProxies,
 		SyncEnabled:    c.Enabled,
 		SyncCron:       c.Cron,
+		StartRun:       func(trigger string) (string, error) { return service.StartManual(root, trigger) },
+		ValidateSync:   c.ValidateSync,
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

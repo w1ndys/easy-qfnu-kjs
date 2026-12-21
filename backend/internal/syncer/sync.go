@@ -50,16 +50,37 @@ func code(err error) string {
 	}
 	return "sync_failed"
 }
-func (s *Service) Run(parent context.Context, trigger string) (id string, result error) {
+func (s *Service) Run(parent context.Context, trigger string) (string, error) {
 	lease, err := s.Store.Acquire(parent)
 	if err != nil {
 		return "", err
 	}
 	defer lease.Close()
-	id, err = lease.Start(parent, trigger, s.Config)
+	id, err := lease.Start(parent, trigger, s.Config)
 	if err != nil {
 		return "", err
 	}
+	return id, s.execute(parent, lease, id)
+}
+
+func (s *Service) StartManual(parent context.Context, trigger string) (string, error) {
+	lease, err := s.Store.Acquire(parent)
+	if err != nil {
+		return "", err
+	}
+	id, err := lease.Start(parent, trigger, s.Config)
+	if err != nil {
+		lease.Close()
+		return "", err
+	}
+	go func() {
+		defer lease.Close()
+		_ = s.execute(parent, lease, id)
+	}()
+	return id, nil
+}
+
+func (s *Service) execute(parent context.Context, lease *store.Lease, id string) (result error) {
 	log := s.Log
 	if log == nil {
 		log = slog.Default()
@@ -118,7 +139,7 @@ func (s *Service) Run(parent context.Context, trigger string) (id string, result
 	}()
 	src, err := s.NewSource()
 	if err != nil {
-		return id, err
+		return err
 	}
 	if c, ok := src.(interface{ Stats() upstream.Stats }); ok {
 		stats = c.Stats
@@ -130,10 +151,10 @@ func (s *Service) Run(parent context.Context, trigger string) (id string, result
 		return s.Store.UpdateStats(ctx, id, stats())
 	}
 	if err = src.Login(ctx); err != nil {
-		return id, err
+		return err
 	}
 	if err = s.Store.Phase(ctx, id, "context"); err != nil {
-		return id, err
+		return err
 	}
 	var cal upstream.Calendar
 	var term upstream.Term
@@ -147,11 +168,11 @@ func (s *Service) Run(parent context.Context, trigger string) (id string, result
 		before := upstream.Date(now())
 		term, err = src.Term(ctx)
 		if err != nil {
-			return id, err
+			return err
 		}
 		cal, err = src.Calendar(ctx)
 		if err != nil {
-			return id, err
+			return err
 		}
 		if before.Equal(upstream.Date(now())) && before.Equal(cal.SampleDate) {
 			sampled = true
@@ -159,48 +180,48 @@ func (s *Service) Run(parent context.Context, trigger string) (id string, result
 		}
 	}
 	if !sampled {
-		return id, failure("context_sample_crossed_midnight")
+		return failure("context_sample_crossed_midnight")
 	}
 	maxSection, err := src.InitSections(ctx, term)
 	if err != nil {
-		return id, err
+		return err
 	}
 	if err = s.Store.Phase(ctx, id, "catalog"); err != nil {
-		return id, err
+		return err
 	}
 	targets, err := s.loadTargets(ctx, src, term)
 	if err != nil {
-		return id, err
+		return err
 	}
 	total := len(targets) * (cal.TotalWeeks - cal.Week + 1)
 	if err = s.Store.InitSnapshot(ctx, id, term, cal, total); err != nil {
-		return id, err
+		return err
 	}
 	for _, t := range targets {
 		for week := cal.Week; week <= cal.TotalWeeks; week++ {
 			m, e := src.Matrix(ctx, upstream.MatrixRequest{Term: term.ID, Mode: term.Mode, Campus: t.campus.ID, Building: t.building.ID, Week: week})
 			if e != nil {
-				return id, e
+				return e
 			}
 			if e = validateFullMatrix(m, maxSection); e != nil {
-				return id, e
+				return e
 			}
 			if err = s.Store.SaveMatrix(ctx, id, cal, t.campus, t.building, m); err != nil {
-				return id, err
+				return err
 			}
 			if err = persistStats(); err != nil {
-				return id, err
+				return err
 			}
 		}
 	}
 	if err = s.Store.Phase(ctx, id, "details"); err != nil {
-		return id, err
+		return err
 	}
 	var cursor int64
 	for {
 		tasks, e := s.Store.Pending(ctx, id, cursor)
 		if e != nil {
-			return id, e
+			return e
 		}
 		if len(tasks) == 0 {
 			break
@@ -211,32 +232,32 @@ func (s *Service) Run(parent context.Context, trigger string) (id string, result
 			if e != nil {
 				// Session/login/permission/OCR failures abort the round instead of marking the entire tail missing.
 				if ctx.Err() != nil || upstream.IsKind(e, upstream.SessionExpired) || upstream.IsKind(e, upstream.LoginRejected) || upstream.IsKind(e, upstream.PermissionDenied) || upstream.IsKind(e, upstream.OCRUnavailable) {
-					return id, e
+					return e
 				}
 				errorCode = code(e)
 				records = nil
 			}
 			if err = s.Store.SaveDetails(ctx, id, t, records, errorCode); err != nil {
-				return id, err
+				return err
 			}
 			cursor = t.ID
 		}
 		if err = persistStats(); err != nil {
-			return id, err
+			return err
 		}
 	}
 	if err = s.Store.Phase(ctx, id, "validating"); err != nil {
-		return id, err
+		return err
 	}
 	if err = lease.Check(ctx, id); err != nil {
-		return id, err
+		return err
 	}
 	st := upstream.Stats{}
 	if stats != nil {
 		st = stats()
 	}
 	if err = lease.Publish(ctx, id, upstream.Date(now()), s.Config.AllowPartial, st); err != nil {
-		return id, err
+		return err
 	}
 	// Publication is already committed: a cleanup problem must not misreport a successful run as failed.
 	cleanCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -246,7 +267,7 @@ func (s *Service) Run(parent context.Context, trigger string) (id string, result
 			log.Warn("snapshot cleanup deferred", "run_id", id)
 		}
 	}
-	return id, nil
+	return nil
 }
 
 type buildingTarget struct{ campus, building upstream.Option }

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/robfig/cron/v3"
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/store"
 	"golang.org/x/crypto/bcrypt"
@@ -40,6 +41,8 @@ type AdminConfig struct {
 	TrustedProxies []netip.Prefix
 	SyncEnabled    bool
 	SyncCron       string
+	StartRun       func(trigger string) (string, error)
+	ValidateSync   func() error
 }
 
 type adminHandler struct {
@@ -68,8 +71,10 @@ func RegisterAdminRoutes(mux *http.ServeMux, s *store.Store, cfg AdminConfig) {
 	mux.HandleFunc("DELETE /api/v1/admin/session", h.logout)
 	mux.HandleFunc("GET /api/v1/admin/overview", h.overview)
 	mux.HandleFunc("GET /api/v1/admin/runs", h.runs)
+	mux.HandleFunc("POST /api/v1/admin/runs", h.startRun)
 	mux.HandleFunc("GET /api/v1/admin/runs/{id}", h.runDetail)
 	mux.HandleFunc("GET /api/v1/admin/runs/{id}/errors", h.runErrors)
+	mux.HandleFunc("POST /api/v1/admin/runs/{id}/cancel", h.cancelRun)
 }
 
 func (h *adminHandler) configured() bool {
@@ -156,8 +161,7 @@ func (h *adminHandler) logout(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, Unauthorized)
 		return
 	}
-	csrf := r.Header.Get("X-CSRF-Token")
-	if csrf == "" || subtle.ConstantTimeCompare([]byte(hashToken(csrf)), []byte(auth.session.CSRFHash)) != 1 {
+	if !h.validCSRF(r, auth) {
 		WriteError(w, Forbidden)
 		return
 	}
@@ -376,6 +380,97 @@ func (h *adminHandler) runErrors(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	WriteData(w, "", Page[adminRunErrorResponse]{Items: items, Page: page, PageSize: pageSize, Total: result.Total})
+}
+
+func (h *adminHandler) startRun(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !sameOrigin(r) {
+		WriteError(w, Forbidden)
+		return
+	}
+	auth, ok, err := h.authenticate(r)
+	if err != nil {
+		WriteError(w, queryErrorCode(err))
+		return
+	}
+	if !ok {
+		WriteError(w, Unauthorized)
+		return
+	}
+	if !h.validCSRF(r, auth) {
+		WriteError(w, Forbidden)
+		return
+	}
+	if h.cfg.StartRun == nil {
+		WriteError(w, InternalError)
+		return
+	}
+	if h.cfg.ValidateSync != nil {
+		if err := h.cfg.ValidateSync(); err != nil {
+			WriteError(w, SyncConfigIncomplete)
+			return
+		}
+	}
+	id, err := h.cfg.StartRun("manual")
+	if errors.Is(err, store.ErrBusy) {
+		WriteError(w, SyncInProgress)
+		return
+	}
+	if err != nil {
+		WriteError(w, queryErrorCode(err))
+		return
+	}
+	writeData(w, http.StatusAccepted, "", struct {
+		RunID string `json:"run_id"`
+	}{RunID: id})
+}
+
+func (h *adminHandler) cancelRun(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !sameOrigin(r) {
+		WriteError(w, Forbidden)
+		return
+	}
+	auth, ok, err := h.authenticate(r)
+	if err != nil {
+		WriteError(w, queryErrorCode(err))
+		return
+	}
+	if !ok {
+		WriteError(w, Unauthorized)
+		return
+	}
+	if !h.validCSRF(r, auth) {
+		WriteError(w, Forbidden)
+		return
+	}
+	id := r.PathValue("id")
+	if !snapshotIDPattern.MatchString(id) {
+		WriteError(w, InvalidArgument)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	err = h.store.Cancel(ctx, id)
+	switch {
+	case err == nil:
+		writeData(w, http.StatusAccepted, "", struct {
+			RunID           string `json:"run_id"`
+			State           string `json:"state"`
+			CancelRequested bool   `json:"cancel_requested"`
+		}{RunID: id, State: "running", CancelRequested: true})
+	case errors.Is(err, store.ErrFinished):
+		WriteError(w, RunNotActive)
+	case errors.Is(err, pgx.ErrNoRows):
+		WriteError(w, RunNotFound)
+	default:
+		WriteError(w, queryErrorCode(err))
+	}
+}
+
+func (h *adminHandler) validCSRF(r *http.Request, auth adminAuth) bool {
+	token := r.Header.Get("X-CSRF-Token")
+	return token != "" && subtle.ConstantTimeCompare([]byte(hashToken(token)), []byte(auth.session.CSRFHash)) == 1
 }
 
 func parseAdminPage(raw string) (int, int, bool) {
