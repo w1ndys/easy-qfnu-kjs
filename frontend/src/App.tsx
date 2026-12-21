@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Col, DatePicker, Drawer, Empty, Flex, Form, Row, Segmented, Select, Spin, Tag, Typography } from 'antd'
+import { Alert, Button, DatePicker, Drawer, Form, Segmented, Select, Spin, Tag, Typography } from 'antd'
 import dayjs from 'dayjs'
 import { useId, useState } from 'react'
 import { APIError, readCatalog, readContext, readRoomDay, readRooms, type Catalog, type Room, type Selection } from './api'
 
-const { Paragraph, Text, Title } = Typography
+const { Text, Title } = Typography
 const dateFormat = 'YYYY-MM-DD'
 const dateModes = [
   { value: 'today', label: '今天' },
@@ -53,32 +53,36 @@ export function App() {
 
   return (
     <main className="page">
-      <header className="intro">
-        <Text className="university" strong>曲阜师范大学</Text>
+      <header className="topbar">
+        <Text className="university">曲阜师范大学</Text>
         <Title className="page-title">空教室查询</Title>
-        <Text type="secondary">查询指定日期和大节范围内持续空闲的教室。</Text>
       </header>
-      {context.isPending && <LoadingCard>正在读取数据</LoadingCard>}
-      {context.isError && <ErrorNotice error={context.error} onRetry={() => void context.refetch()} reload={reload} />}
+      {context.isPending && <LoadingPanel>正在读取数据</LoadingPanel>}
+      {context.isError && <section className="panel">
+        <ErrorNotice error={context.error} onRetry={() => void context.refetch()} reload={reload} />
+      </section>}
       {context.isSuccess && (context.data
         ? <Snapshot key={`${context.data}-${revision}`} id={context.data} reload={reload} />
-        : <Card>
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无已发布的数据">
-            <Button onClick={reload}>刷新数据</Button>
-          </Empty>
-        </Card>)}
+        : <section className="panel state-panel state-panel--stack">
+          <Text>暂无已发布的数据</Text>
+          <Button onClick={reload}>刷新数据</Button>
+        </section>)}
     </main>
   )
 }
 
-function LoadingCard({ children }: { children: string }) {
-  return <Card><Flex align="center" gap="small" role="status"><Spin size="small" /> <Text>{children}</Text></Flex></Card>
+function LoadingPanel({ children }: { children: string }) {
+  return <section className="panel state-panel" role="status">
+    <Spin size="small" /> <Text>{children}</Text>
+  </section>
 }
 
 function Snapshot({ id, reload }: { id: string; reload: () => void }) {
   const catalog = useQuery({ queryKey: ['catalog', id], queryFn: ({ signal }) => readCatalog(id, signal) })
-  if (catalog.isPending) return <LoadingCard>正在读取查询选项</LoadingCard>
-  if (catalog.isError) return <ErrorNotice error={catalog.error} onRetry={() => void catalog.refetch()} reload={reload} />
+  if (catalog.isPending) return <LoadingPanel>正在读取查询选项</LoadingPanel>
+  if (catalog.isError) return <section className="panel">
+    <ErrorNotice error={catalog.error} onRetry={() => void catalog.refetch()} reload={reload} />
+  </section>
   return <AvailabilityForm snapshot={id} catalog={catalog.data} reload={reload} />
 }
 
@@ -150,118 +154,107 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
   }
 
   return (
-    <Flex vertical gap="large">
-      <section aria-labelledby="filter-title">
-        <Card>
-          <Flex className="section-heading" align="baseline" justify="space-between" wrap gap="small">
-            <Title level={2} id="filter-title">查询条件</Title>
-            <Text id={dateHintId} type="secondary">
-              数据覆盖 <time>{catalog.coverage_start}</time> 至 <time>{catalog.coverage_end}</time>
-            </Text>
-          </Flex>
-          <Form layout="vertical" onFinish={submit} colon={false}>
-            <Row gutter={[16, 0]}>
-              <Col xs={24} sm={12} md={8} xl={4}>
-                <Form.Item label="校区" htmlFor={`${fieldId}-campus`}>
-                  <Select id={`${fieldId}-campus`} value={campus}
-                    options={[
-                      { value: '', label: '全部校区' },
-                      ...campuses.map(([id, name]) => ({ value: id, label: name })),
-                    ]}
-                    onChange={(value) => {
-                      setCampus(value)
-                      setBuildingID(undefined)
-                      setRequest(null)
-                      setSelectedRoom(null)
-                    }} />
-                </Form.Item>
-              </Col>
-              <Col xs={24} sm={12} md={8} xl={5}>
-                <Form.Item label="教学楼" htmlFor={`${fieldId}-building`} required={!campus}>
-                  <Select id={`${fieldId}-building`} aria-required={!campus} allowClear value={buildingID}
-                    placeholder={campus ? '留空查询全部教学楼' : '请选择教学楼'}
-                    options={buildings.map((item) => ({
-                      value: item.building_id,
-                      label: campus ? item.building_name : `${item.building_name} · ${item.campus_name}`,
-                    }))}
-                    onChange={(value) => {
-                      setBuildingID(value)
-                      setRequest(null)
-                      setSelectedRoom(null)
-                    }} />
-                </Form.Item>
-              </Col>
-              <Col xs={24} sm={12} md={8} xl={5}>
-                <Form.Item label="日期" required>
-                  <Flex vertical gap="small">
-                    <Segmented<DateMode> block aria-label="日期" aria-describedby={dateHintId}
-                      styles={{ label: { paddingInline: 6 } }}
-                      options={[...dateModes]} value={dateMode} onChange={changeDateMode} />
-                    {dateMode === 'custom'
-                      ? <DatePicker className="full-width" aria-label="自定义日期" aria-required aria-describedby={dateHintId}
-                        placeholder="请选择日期" format={dateFormat} inputReadOnly showToday={false}
-                        value={date ? dayjs(date) : null}
-                        defaultPickerValue={dayjs(date || catalog.coverage_start)}
-                        minDate={dayjs(catalog.coverage_start)} maxDate={dayjs(catalog.coverage_end)}
-                        onChange={(value) => changeDate(value?.format(dateFormat) ?? '')} />
-                      : <Text type="secondary"><time dateTime={date}>{date}</time></Text>}
-                  </Flex>
-                </Form.Item>
-              </Col>
-              <Col xs={24} sm={12} md={8} xl={5}>
-                <Form.Item label="起始大节" htmlFor={`${fieldId}-start-block`}>
-                  <Select id={`${fieldId}-start-block`} allowClear value={startCode} disabled={blocks.length === 0}
-                    placeholder="留空取当天第一大节" options={blockOptions}
-                    onChange={(value) => {
-                      setStartCode(value)
-                      setRequest(null)
-                      setSelectedRoom(null)
-                    }} />
-                </Form.Item>
-              </Col>
-              <Col xs={24} sm={12} md={8} xl={5}>
-                <Form.Item label="终止大节" htmlFor={`${fieldId}-end-block`}
-                  validateStatus={reversed ? 'error' : undefined} help={reversed ? '起始大节不能晚于终止大节' : undefined}>
-                  <Select id={`${fieldId}-end-block`} allowClear value={endCode} disabled={blocks.length === 0}
-                    aria-invalid={reversed} placeholder="留空取当天最后一大节" options={blockOptions}
-                    onChange={(value) => {
-                      setEndCode(value)
-                      setRequest(null)
-                      setSelectedRoom(null)
-                    }} />
-                </Form.Item>
-              </Col>
-            </Row>
-            {!dateCovered && <Paragraph type="secondary">
-              {dateMode === 'custom' ? '请选择覆盖范围内的日期。' : '所选日期不在数据覆盖范围内，可用「自定义」选择日期。'}
-            </Paragraph>}
-            {dateCovered && blocks.length === 0 && <Paragraph type="secondary">当日没有可选大节。</Paragraph>}
-            <Button className="submit-button" type="primary" htmlType="submit" size="large"
-              loading={request !== null && rooms.isFetching} disabled={!canQuery}>
-              查询空教室
-            </Button>
-          </Form>
-        </Card>
+    <div className="content-stack">
+      <section className="panel" aria-labelledby="filter-title">
+        <div className="panel-heading">
+          <Title level={2} id="filter-title" className="panel-title">查询条件</Title>
+          <Text id={dateHintId} type="secondary" className="coverage-hint">
+            数据覆盖 <time>{catalog.coverage_start}</time> 至 <time>{catalog.coverage_end}</time>
+          </Text>
+        </div>
+        <Form layout="vertical" onFinish={submit} colon={false} className="query-form">
+          <div className="filters-grid">
+            <Form.Item label="校区" htmlFor={`${fieldId}-campus`}>
+              <Select id={`${fieldId}-campus`} value={campus}
+                options={[
+                  { value: '', label: '全部校区' },
+                  ...campuses.map(([id, name]) => ({ value: id, label: name })),
+                ]}
+                onChange={(value) => {
+                  setCampus(value)
+                  setBuildingID(undefined)
+                  setRequest(null)
+                  setSelectedRoom(null)
+                }} />
+            </Form.Item>
+            <Form.Item label="教学楼" htmlFor={`${fieldId}-building`} required={!campus}>
+              <Select id={`${fieldId}-building`} aria-required={!campus} allowClear value={buildingID}
+                placeholder={campus ? '留空查询全部教学楼' : '请选择教学楼'}
+                options={buildings.map((item) => ({
+                  value: item.building_id,
+                  label: campus ? item.building_name : `${item.building_name} · ${item.campus_name}`,
+                }))}
+                onChange={(value) => {
+                  setBuildingID(value)
+                  setRequest(null)
+                  setSelectedRoom(null)
+                }} />
+            </Form.Item>
+            <Form.Item label={dateMode === 'custom' ? '日期' : `日期 ${date}`} required>
+              <div className="date-control">
+                <Segmented<DateMode> block aria-label="日期" aria-describedby={dateHintId}
+                  styles={{ label: { paddingInline: 4 } }}
+                  options={[...dateModes]} value={dateMode} onChange={changeDateMode} />
+                {dateMode === 'custom' && <DatePicker className="full-width" aria-label="自定义日期" aria-required aria-describedby={dateHintId}
+                  placeholder="请选择日期" format={dateFormat} inputReadOnly showToday={false}
+                  value={date ? dayjs(date) : null}
+                  defaultPickerValue={dayjs(date || catalog.coverage_start)}
+                  minDate={dayjs(catalog.coverage_start)} maxDate={dayjs(catalog.coverage_end)}
+                  onChange={(value) => changeDate(value?.format(dateFormat) ?? '')} />}
+              </div>
+            </Form.Item>
+            <Form.Item label="起始大节" htmlFor={`${fieldId}-start-block`}>
+              <Select id={`${fieldId}-start-block`} allowClear value={startCode} disabled={blocks.length === 0}
+                placeholder="留空取当天第一大节" options={blockOptions}
+                onChange={(value) => {
+                  setStartCode(value)
+                  setRequest(null)
+                  setSelectedRoom(null)
+                }} />
+            </Form.Item>
+            <Form.Item label="终止大节" htmlFor={`${fieldId}-end-block`}
+              validateStatus={reversed ? 'error' : undefined} help={reversed ? '起始大节不能晚于终止大节' : undefined}>
+              <Select id={`${fieldId}-end-block`} allowClear value={endCode} disabled={blocks.length === 0}
+                aria-invalid={reversed} placeholder="留空取当天最后一大节" options={blockOptions}
+                onChange={(value) => {
+                  setEndCode(value)
+                  setRequest(null)
+                  setSelectedRoom(null)
+                }} />
+            </Form.Item>
+            <div className="query-action">
+              <Button className="submit-button" type="primary" htmlType="submit"
+                loading={request !== null && rooms.isFetching} disabled={!canQuery}>
+                查询空教室
+              </Button>
+            </div>
+          </div>
+          {!dateCovered && <div className="form-hint">
+            {dateMode === 'custom' ? '请选择覆盖范围内的日期。' : '所选日期不在数据覆盖范围内，可用「自定义」选择日期。'}
+          </div>}
+          {dateCovered && blocks.length === 0 && <div className="form-hint">当日没有可选大节。</div>}
+        </Form>
       </section>
-      {request && <section aria-labelledby="results-title" aria-live="polite" aria-busy={rooms.isFetching}>
-        <Card>
-          <Flex className="section-heading" align="baseline" justify="space-between" wrap gap="small">
-            <Title level={2} id="results-title">空闲教室</Title>
-            {rooms.isSuccess && <Text strong>{rooms.data.length} 间</Text>}
-          </Flex>
-          {rooms.isPending && <Flex align="center" gap="small" role="status"><Spin size="small" /> <Text>正在查询空闲教室…</Text></Flex>}
-          {rooms.isError && <ErrorNotice error={rooms.error} onRetry={() => void rooms.refetch()} reload={reload} />}
-          {rooms.isSuccess && <>
-            <Paragraph type="secondary">{allBuildings ? campusName : building?.building_name} · {date} · {startBlock?.start_time}–{endBlock?.end_time}</Paragraph>
-            {rooms.data.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="这个时段没有空闲教室。" />
-              : allBuildings ? <BuildingGroups rooms={rooms.data} onSelect={setSelectedRoom} />
-                : <RoomGrid rooms={rooms.data} onSelect={setSelectedRoom} />}
-          </>}
-        </Card>
+      {request && <section className="panel" aria-labelledby="results-title" aria-live="polite" aria-busy={rooms.isFetching}>
+        <div className="panel-heading results-heading">
+          <div className="results-title-row">
+            <Title level={2} id="results-title" className="panel-title">空闲教室</Title>
+            {rooms.isSuccess && <span className="count-badge">{rooms.data.length} 间</span>}
+          </div>
+          {rooms.isSuccess && <Text type="secondary" className="result-context">
+            {allBuildings ? campusName : building?.building_name} · {date} · {startBlock?.start_time}–{endBlock?.end_time}
+          </Text>}
+        </div>
+        {rooms.isPending && <div className="state-inline" role="status"><Spin size="small" /> <Text>正在查询空闲教室…</Text></div>}
+        {rooms.isError && <ErrorNotice error={rooms.error} onRetry={() => void rooms.refetch()} reload={reload} />}
+        {rooms.isSuccess && (rooms.data.length === 0
+          ? <div className="empty-state">这个时段没有空闲教室。</div>
+          : allBuildings ? <BuildingGroups rooms={rooms.data} onSelect={setSelectedRoom} />
+            : <RoomGrid rooms={rooms.data} onSelect={setSelectedRoom} />)}
       </section>}
       <RoomDayDrawer snapshot={snapshot} date={request?.selection.date ?? ''} room={selectedRoom}
         onClose={() => setSelectedRoom(null)} reload={reload} />
-    </Flex>
+    </div>
   )
 }
 
@@ -273,24 +266,28 @@ function BuildingGroups({ rooms, onSelect }: { rooms: Room[]; onSelect: (room: R
     else buildings.set(room.building_id, [room])
   }
 
-  return <Flex vertical gap="large">
+  return <div className="building-list">
     {Array.from(buildings, ([id, group]) => (
-      <Card key={id} size="small" title={group[0].building_name} extra={<Text type="secondary">{group.length} 间</Text>}>
+      <section key={id} className="building-group" aria-label={group[0].building_name}>
+        <div className="building-heading">
+          <h3>{group[0].building_name}</h3>
+          <span>{group.length} 间</span>
+        </div>
         <RoomGrid rooms={group} onSelect={onSelect} />
-      </Card>
+      </section>
     ))}
-  </Flex>
+  </div>
 }
 
 function RoomGrid({ rooms, onSelect }: { rooms: Room[]; onSelect: (room: Room) => void }) {
-  return <Row gutter={[12, 12]} role="list">
-    {rooms.map((room) => <Col key={`${room.building_id}-${room.upstream_room_id}`} xs={12} md={8} lg={6} role="listitem">
+  return <ul className="room-grid">
+    {rooms.map((room) => <li key={`${room.building_id}-${room.upstream_room_id}`}>
       <button type="button" className="room-button" aria-label={`查看 ${room.room_name} 全天状态`}
         onClick={() => onSelect(room)}>
-        <Card size="small" hoverable className="room-card"><Text strong>{room.room_name}</Text></Card>
+        {room.room_name}
       </button>
-    </Col>)}
-  </Row>
+    </li>)}
+  </ul>
 }
 
 function RoomDayDrawer({ snapshot, date, room, onClose, reload }: {
@@ -311,31 +308,30 @@ function RoomDayDrawer({ snapshot, date, room, onClose, reload }: {
     }, signal),
   })
 
-  return <Drawer open={room !== null} onClose={onClose} title="教室全天状态" size="min(420px, 100vw)">
-    {room && <Flex vertical gap="middle">
-      <Flex vertical gap={4}>
-        <Text strong className="drawer-room-name">{room.room_name}</Text>
-        <Text>{room.building_name} · {room.campus_name}</Text>
-        <Text type="secondary"><time dateTime={date}>{date}</time></Text>
-      </Flex>
-      {day.isPending && <Flex align="center" gap="small" role="status"><Spin size="small" /> <Text>正在读取全天状态…</Text></Flex>}
+  return <Drawer open={room !== null} onClose={onClose} title="教室全天状态" size="min(420px, 100vw)"
+    styles={{ body: { padding: 16 } }}>
+    {room && <div className="drawer-content">
+      <div className="drawer-room">
+        <div className="drawer-room-name">{room.room_name}</div>
+        <div className="drawer-room-meta">{room.building_name} · {room.campus_name}</div>
+        <div className="drawer-room-date"><time dateTime={date}>{date}</time></div>
+      </div>
+      {day.isPending && <div className="state-inline" role="status"><Spin size="small" /> <Text>正在读取全天状态…</Text></div>}
       {day.isError && <ErrorNotice error={day.error} onRetry={() => void day.refetch()} reload={reload} />}
       {day.isSuccess && (day.data.blocks.length === 0
-        ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当日没有大节。" />
+        ? <div className="empty-state">当日没有大节。</div>
         : <ul className="day-blocks">
           {day.data.blocks.map((block) => {
             const state = dayState(block.state)
             return <li key={block.code} className="day-block">
-              <Flex justify="space-between" align="center" gap="small" wrap>
-                <Flex align="baseline" gap="small" wrap>
-                  <Text strong>{blockLabel(block.code, block.sections)}</Text>
-                  <Text type="secondary">{block.start_time}–{block.end_time}</Text>
-                </Flex>
-                <Tag color={state.color}>{state.label}</Tag>
-              </Flex>
+              <span className="day-block-main">
+                <span className="day-block-code">{blockLabel(block.code, block.sections)}</span>
+                <span className="day-block-time">{block.start_time}–{block.end_time}</span>
+              </span>
+              <Tag className="state-tag" color={state.color}>{state.label}</Tag>
             </li>
           })}
         </ul>)}
-    </Flex>}
+    </div>}
   </Drawer>
 }
