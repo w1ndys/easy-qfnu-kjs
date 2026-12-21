@@ -1,6 +1,6 @@
 # 04 本地查询 API：需求
 
-状态：已实现通用 JSON 响应、[单大节空闲教室查询及最小 Context](available-rooms.md)、[教室全天状态查询](room-day.md)和[教室占用详情查询](room-details.md)。下文保留后续设计范围。依赖：03。对应 PRD 第 3、4.3、5.1 与 6 节，参考 P05 查询范围提议。
+状态：已实现通用 JSON 响应、[单大节空闲教室查询及最小 Context](available-rooms.md)、[空闲查询房名关键词](room-search.md)、[教室全天状态查询](room-day.md)和[教室占用详情查询](room-details.md)。下文保留后续设计范围。依赖：03。对应 PRD 第 3、4.3、5.1 与 6 节，参考 P05 查询范围提议。
 
 ## 范围
 

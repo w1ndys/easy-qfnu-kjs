@@ -89,7 +89,7 @@ func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
 			return q, false
 		}
 		switch key {
-		case "snapshot_id", "date", "block", "start_block", "end_block", "campus_id", "building_id":
+		case "snapshot_id", "date", "block", "start_block", "end_block", "campus_id", "building_id", "q":
 		default:
 			return q, false
 		}
@@ -115,6 +115,13 @@ func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
 		if block != "" && !validQueryText(block, 198) {
 			return q, false
 		}
+	}
+	if args.Has("q") {
+		keyword := args.Get("q")
+		if !validSearchTerm(keyword) {
+			return q, false
+		}
+		q.Keyword = keyword
 	}
 	if args.Has("campus_id") {
 		campus := args.Get("campus_id")
@@ -163,6 +170,10 @@ func parseSnapshotID(value string, id *pgtype.UUID) bool {
 
 func validQueryText(value string, maxBytes int) bool {
 	return len(value) <= maxBytes && strings.TrimSpace(value) != "" && utf8.ValidString(value) && !strings.ContainsRune(value, '\x00')
+}
+
+func validSearchTerm(value string) bool {
+	return utf8.ValidString(value) && !strings.ContainsRune(value, '\x00') && utf8.RuneCountInString(value) <= 80
 }
 
 func queryErrorCode(err error) ErrorCode {

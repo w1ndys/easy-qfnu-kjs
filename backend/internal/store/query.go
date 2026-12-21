@@ -35,6 +35,7 @@ type AvailableRoomsQuery struct {
 	EndBlock   string // Empty ends at the day's last block.
 	CampusID   string
 	BuildingID string // Empty selects all buildings in CampusID.
+	Keyword    string // Empty matches all room names; otherwise a literal substring.
 }
 
 type AvailableRoom struct {
@@ -110,7 +111,8 @@ func (s *Store) ListAvailableRooms(ctx context.Context, q AvailableRoomsQuery) (
 		) available
 		JOIN snapshot_rooms r ON r.snapshot_id = $1 AND r.campus_id = $5
 		                     AND r.building_id = available.building_id AND r.upstream_id = available.room_id
-		ORDER BY available.building_id, available.room_id`, q.SnapshotID, date, weekday, blocks, q.CampusID, q.BuildingID)
+			                     AND ($7 = '' OR strpos(lower(r.name), lower($7)) > 0)
+			ORDER BY available.building_id, available.room_id`, q.SnapshotID, date, weekday, blocks, q.CampusID, q.BuildingID, q.Keyword)
 	if err != nil {
 		return nil, err
 	}
