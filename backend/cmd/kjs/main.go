@@ -6,19 +6,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/robfig/cron/v3"
-	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/api"
-	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/config"
-	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/store"
-	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/syncer"
-	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/upstream"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
+
+	"github.com/robfig/cron/v3"
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/api"
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/config"
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/runtimeconfig"
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/store"
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/syncer"
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/upstream"
 
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/term"
@@ -78,26 +81,28 @@ func run() error {
 			return e
 		}
 	}
-	service := &syncer.Service{Store: s, Config: syncer.Config{Buildings: c.Buildings, AllowPartial: c.AllowPartial, Retention: c.Retention}, NewSource: func() (upstream.Source, error) {
-		solver, err := c.OCRSolver()
-		if err != nil {
-			return nil, err
-		}
-		return upstream.NewClient(upstream.ClientConfig{BaseURL: c.UpstreamURL, Username: c.Username, Password: c.Password, Interval: c.Interval, Timeout: c.RequestTimeout, RecoveryLimit: 3, Solver: solver})
-	}}
+	rt := &runtimeconfig.Service{Store: s, Base: c}
 	if cmd == "sync" {
 		if len(args) < 2 {
 			return errors.New("sync subcommand required")
 		}
 		switch args[1] {
 		case "once":
-			if e = c.ValidateSync(); e != nil {
-				fmt.Fprintln(os.Stderr, e)
-				return e
-			}
 			ctx, cancel := context.WithTimeout(root, c.RunTimeout)
 			defer cancel()
-			id, e := service.Run(ctx, "cli")
+			view, err := rt.Read(ctx)
+			if err != nil {
+				return err
+			}
+			if err = runtimeconfig.ValidateSync(c, view.Settings); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return err
+			}
+			svc, err := buildSyncService(s, c, view.Settings)
+			if err != nil {
+				return err
+			}
+			id, e := svc.Run(ctx, "cli")
 			if id != "" {
 				fmt.Fprintln(os.Stdout, id)
 			}
@@ -120,23 +125,74 @@ func run() error {
 		}
 		return errors.New("unknown sync subcommand")
 	}
+	startSync := func(trigger string) (string, error) {
+		ctx, cancel := context.WithTimeout(root, 5*time.Second)
+		view, err := rt.Read(ctx)
+		cancel()
+		if err != nil {
+			return "", err
+		}
+		if err := runtimeconfig.ValidateSync(c, view.Settings); err != nil {
+			return "", err
+		}
+		svc, err := buildSyncService(s, c, view.Settings)
+		if err != nil {
+			return "", err
+		}
+		return svc.StartManual(root, trigger)
+	}
+	validateSync := func() error {
+		ctx, cancel := context.WithTimeout(root, 5*time.Second)
+		defer cancel()
+		view, err := rt.Read(ctx)
+		if err != nil {
+			return err
+		}
+		return runtimeconfig.ValidateSync(c, view.Settings)
+	}
 	cronSvc := cron.New(cron.WithLocation(upstream.Shanghai), cron.WithChain(cron.SkipIfStillRunning(cron.DefaultLogger), cron.Recover(cron.DefaultLogger)))
-	if c.Enabled {
-		_, e = cronSvc.AddFunc(c.Cron, func() {
-			ctx, cancel := context.WithTimeout(root, c.RunTimeout)
-			defer cancel()
-			_, err := service.Run(ctx, "cron")
+	var cronMu sync.Mutex
+	var cronEntry cron.EntryID
+	var hasCron bool
+	reloadSchedule := func(settings runtimeconfig.Settings) {
+		cronMu.Lock()
+		defer cronMu.Unlock()
+		if hasCron {
+			cronSvc.Remove(cronEntry)
+			hasCron = false
+		}
+		if !settings.SyncEnabled {
+			return
+		}
+		entry, err := cronSvc.AddFunc(settings.SyncCron, func() {
+			runID, err := startSync("cron")
 			if errors.Is(err, store.ErrBusy) {
 				slog.Info("scheduled sync skipped: busy")
 			} else if err != nil {
 				slog.Error("scheduled sync failed", "code", safeError(err))
+			} else {
+				slog.Info("scheduled sync started", "run_id", runID)
 			}
 		})
-		if e != nil {
-			return e
+		if err != nil {
+			slog.Error("scheduled sync not scheduled", "reason", "invalid cron")
+			return
 		}
-		cronSvc.Start()
+		cronEntry, hasCron = entry, true
 	}
+	scheduleCtx, cancelSchedule := context.WithTimeout(root, 10*time.Second)
+	scheduleView, scheduleErr := rt.Read(scheduleCtx)
+	cancelSchedule()
+	effectiveSyncEnabled := false
+	if scheduleErr != nil {
+		slog.Error("runtime configuration load failed")
+	} else if scheduleView.Valid {
+		effectiveSyncEnabled = scheduleView.Settings.SyncEnabled
+		reloadSchedule(scheduleView.Settings)
+	} else {
+		slog.Warn("runtime configuration incomplete; schedule not loaded")
+	}
+	cronSvc.Start()
 	mux := http.NewServeMux()
 	api.RegisterQueryRoutes(mux, s, c.PublicStaleAfter)
 	api.RegisterAdminRoutes(mux, s, api.AdminConfig{
@@ -145,10 +201,16 @@ func run() error {
 		SessionSecret:  c.SessionSecret,
 		CookieSecure:   c.AdminCookieSecure,
 		TrustedProxies: c.PublicTrustedProxies,
-		SyncEnabled:    c.Enabled,
-		SyncCron:       c.Cron,
-		StartRun:       func(trigger string) (string, error) { return service.StartManual(root, trigger) },
-		ValidateSync:   c.ValidateSync,
+		SyncEnabled:    scheduleView.Settings.SyncEnabled,
+		SyncCron:       scheduleView.Settings.SyncCron,
+		StartRun:       startSync,
+		ValidateSync:   validateSync,
+		RuntimeConfig:  rt,
+		OnConfigUpdated: func(view runtimeconfig.View) {
+			if view.Valid {
+				reloadSchedule(view.Settings)
+			}
+		},
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -173,7 +235,7 @@ func run() error {
 	server := &http.Server{Addr: c.HTTPAddr, Handler: limiter.Middleware(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	errCh := make(chan error, 1)
 	go func() { errCh <- server.ListenAndServe() }()
-	slog.Info("backend started", "sync_enabled", c.Enabled)
+	slog.Info("backend started", "sync_enabled", effectiveSyncEnabled)
 	select {
 	case <-root.Done():
 	case e = <-errCh:
@@ -219,4 +281,27 @@ func runAdminHash() error {
 	}
 	fmt.Println(string(hash))
 	return nil
+}
+
+func buildSyncService(s *store.Store, base config.Config, settings runtimeconfig.Settings) (*syncer.Service, error) {
+	cfg, err := settings.Apply(base)
+	if err != nil {
+		return nil, err
+	}
+	solver, err := cfg.OCRSolver()
+	if err != nil {
+		return nil, err
+	}
+	return &syncer.Service{
+		Store: s,
+		Config: syncer.Config{
+			Buildings: cfg.Buildings, AllowPartial: base.AllowPartial, Retention: base.Retention,
+		},
+		NewSource: func() (upstream.Source, error) {
+			return upstream.NewClient(upstream.ClientConfig{
+				BaseURL: cfg.UpstreamURL, Username: cfg.Username, Password: cfg.Password,
+				Interval: cfg.Interval, Timeout: cfg.RequestTimeout, RecoveryLimit: 3, Solver: solver,
+			})
+		},
+	}, nil
 }

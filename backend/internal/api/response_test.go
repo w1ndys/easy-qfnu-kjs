@@ -68,6 +68,7 @@ func TestWriteError(t *testing.T) {
 		{SyncConfigIncomplete, 422, "sync_config_incomplete"},
 		{SyncInProgress, 409, "sync_in_progress"},
 		{RunNotActive, 409, "run_not_active"},
+		{InvalidConfig, 422, "invalid_config"},
 		{InvalidCredentials, 401, "invalid_credentials"},
 		{Unauthorized, 401, "unauthorized"},
 		{Forbidden, 403, "forbidden"},

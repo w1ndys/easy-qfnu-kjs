@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/robfig/cron/v3"
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/runtimeconfig"
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/store"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -28,21 +29,23 @@ const (
 	adminSessionTTL   = 12 * time.Hour
 	adminLoginPerMin  = 5
 	adminLoginBurst   = 5
-	adminMaxBodyBytes = 4096
+	adminMaxBodyBytes = 64 << 10
 	adminCSRFDomain   = "admin-csrf\x00"
 	adminFingerDomain = "admin-fingerprint\x00"
 )
 
 type AdminConfig struct {
-	Username       string
-	PasswordHash   string
-	SessionSecret  string
-	CookieSecure   bool
-	TrustedProxies []netip.Prefix
-	SyncEnabled    bool
-	SyncCron       string
-	StartRun       func(trigger string) (string, error)
-	ValidateSync   func() error
+	Username        string
+	PasswordHash    string
+	SessionSecret   string
+	CookieSecure    bool
+	TrustedProxies  []netip.Prefix
+	SyncEnabled     bool
+	SyncCron        string
+	StartRun        func(trigger string) (string, error)
+	ValidateSync    func() error
+	RuntimeConfig   *runtimeconfig.Service
+	OnConfigUpdated func(view runtimeconfig.View)
 }
 
 type adminHandler struct {
@@ -75,6 +78,8 @@ func RegisterAdminRoutes(mux *http.ServeMux, s *store.Store, cfg AdminConfig) {
 	mux.HandleFunc("GET /api/v1/admin/runs/{id}", h.runDetail)
 	mux.HandleFunc("GET /api/v1/admin/runs/{id}/errors", h.runErrors)
 	mux.HandleFunc("POST /api/v1/admin/runs/{id}/cancel", h.cancelRun)
+	mux.HandleFunc("GET /api/v1/admin/config", h.getConfig)
+	mux.HandleFunc("PATCH /api/v1/admin/config", h.updateConfig)
 }
 
 func (h *adminHandler) configured() bool {
@@ -253,6 +258,15 @@ func (h *adminHandler) overview(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, queryErrorCode(err))
 		return
 	}
+	syncEnabled, syncCron := h.cfg.SyncEnabled, h.cfg.SyncCron
+	if h.cfg.RuntimeConfig != nil {
+		view, err := h.cfg.RuntimeConfig.Read(ctx)
+		if err != nil {
+			WriteError(w, queryErrorCode(err))
+			return
+		}
+		syncEnabled, syncCron = view.Settings.SyncEnabled, view.Settings.SyncCron
+	}
 	var snapshot *adminSnapshotResponse
 	if overview.Snapshot != nil {
 		snapshot = &adminSnapshotResponse{
@@ -268,8 +282,8 @@ func (h *adminHandler) overview(w http.ResponseWriter, r *http.Request) {
 		run = &value
 	}
 	nextSync := ""
-	if h.cfg.SyncEnabled {
-		if schedule, err := cron.ParseStandard(h.cfg.SyncCron); err == nil {
+	if syncEnabled {
+		if schedule, err := cron.ParseStandard(syncCron); err == nil {
 			nextSync = schedule.Next(time.Now()).UTC().Format(time.RFC3339)
 		}
 	}
@@ -278,7 +292,75 @@ func (h *adminHandler) overview(w http.ResponseWriter, r *http.Request) {
 		LatestRun   *adminRunResponse      `json:"latest_run"`
 		SyncEnabled bool                   `json:"sync_enabled"`
 		NextSyncAt  string                 `json:"next_sync_at,omitempty"`
-	}{snapshot, run, h.cfg.SyncEnabled, nextSync})
+	}{snapshot, run, syncEnabled, nextSync})
+}
+
+func (h *adminHandler) getConfig(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, ok, err := h.authenticate(r); err != nil {
+		WriteError(w, queryErrorCode(err))
+		return
+	} else if !ok {
+		WriteError(w, Unauthorized)
+		return
+	}
+	if h.cfg.RuntimeConfig == nil {
+		WriteError(w, InternalError)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	view, err := h.cfg.RuntimeConfig.Read(ctx)
+	if err != nil {
+		WriteError(w, queryErrorCode(err))
+		return
+	}
+	WriteData(w, "", view)
+}
+
+func (h *adminHandler) updateConfig(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !sameOrigin(r) {
+		WriteError(w, Forbidden)
+		return
+	}
+	auth, ok, err := h.authenticate(r)
+	if err != nil {
+		WriteError(w, queryErrorCode(err))
+		return
+	}
+	if !ok {
+		WriteError(w, Unauthorized)
+		return
+	}
+	if !h.validCSRF(r, auth) {
+		WriteError(w, Forbidden)
+		return
+	}
+	if h.cfg.RuntimeConfig == nil {
+		WriteError(w, InternalError)
+		return
+	}
+	var patch runtimeconfig.Patch
+	if !decodeAdminJSON(w, r, &patch) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	view, err := h.cfg.RuntimeConfig.Update(ctx, patch)
+	if err != nil {
+		var invalid runtimeconfig.ValidationError
+		if errors.As(err, &invalid) {
+			writeInvalidConfig(w, newRequestID(), invalid.Issues)
+			return
+		}
+		WriteError(w, queryErrorCode(err))
+		return
+	}
+	if h.cfg.OnConfigUpdated != nil {
+		h.cfg.OnConfigUpdated(view)
+	}
+	WriteData(w, "", view)
 }
 
 func (h *adminHandler) runs(w http.ResponseWriter, r *http.Request) {

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/runtimeconfig"
 )
 
 // Page is the data payload of a paginated response.
@@ -64,6 +66,7 @@ const (
 	SyncConfigIncomplete ErrorCode = "sync_config_incomplete"
 	SyncInProgress       ErrorCode = "sync_in_progress"
 	RunNotActive         ErrorCode = "run_not_active"
+	InvalidConfig        ErrorCode = "invalid_config"
 	InvalidCredentials   ErrorCode = "invalid_credentials"
 	Unauthorized         ErrorCode = "unauthorized"
 	Forbidden            ErrorCode = "forbidden"
@@ -87,6 +90,7 @@ var publicErrors = map[ErrorCode]struct {
 	SyncConfigIncomplete: {http.StatusUnprocessableEntity, "同步配置不完整，请检查同步配置"},
 	SyncInProgress:       {http.StatusConflict, "已有同步任务正在运行"},
 	RunNotActive:         {http.StatusConflict, "运行已结束，无法取消"},
+	InvalidConfig:        {http.StatusUnprocessableEntity, "配置校验失败"},
 	InvalidCredentials:   {http.StatusUnauthorized, "登录失败"},
 	Unauthorized:         {http.StatusUnauthorized, "请先登录"},
 	Forbidden:            {http.StatusForbidden, "请求校验失败"},
@@ -111,5 +115,17 @@ func writeError(w http.ResponseWriter, requestID string, code ErrorCode) {
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"error": map[string]any{"code": code, "message": spec.message},
 		"meta":  metadata{RequestID: requestID},
+	})
+}
+
+func writeInvalidConfig(w http.ResponseWriter, requestID string, issues []runtimeconfig.Issue) {
+	spec := publicErrors[InvalidConfig]
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(spec.status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error": map[string]any{
+			"code": InvalidConfig, "message": spec.message, "issues": issues,
+		},
+		"meta": metadata{RequestID: requestID},
 	})
 }
