@@ -17,6 +17,7 @@ import (
 
 	"github.com/robfig/cron/v3"
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/api"
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/buildinfo"
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/config"
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/runtimeconfig"
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/store"
@@ -46,6 +47,12 @@ func safeError(e error) string {
 }
 func run() error {
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "version" {
+		if len(args) != 1 {
+			return errors.New("version does not accept arguments")
+		}
+		return json.NewEncoder(os.Stdout).Encode(buildinfo.Current())
+	}
 	if len(args) > 0 && args[0] == "admin-hash" {
 		return runAdminHash()
 	}
@@ -54,7 +61,7 @@ func run() error {
 		cmd = args[0]
 	}
 	if cmd != "serve" && cmd != "migrate" && cmd != "sync" {
-		return errors.New("usage: kjs [serve|migrate|sync once|sync status|sync cancel <run-id>|admin-hash]")
+		return errors.New("usage: kjs [serve|migrate|sync once|sync status|sync cancel <run-id>|version|admin-hash]")
 	}
 	c, e := config.Load()
 	if e != nil {
@@ -249,7 +256,9 @@ func run() error {
 	server := &http.Server{Addr: c.HTTPAddr, Handler: limiter.Middleware(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	errCh := make(chan error, 1)
 	go func() { errCh <- server.ListenAndServe() }()
-	slog.Info("backend started", "sync_enabled", effectiveSyncEnabled)
+	info := buildinfo.Current()
+	slog.Info("backend started", "sync_enabled", effectiveSyncEnabled,
+		"version", info.Version, "revision", info.Revision, "build_time", info.BuildTime)
 	select {
 	case <-root.Done():
 	case e = <-errCh:

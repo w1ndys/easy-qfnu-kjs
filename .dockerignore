@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+.local
+backend/bin
+frontend/node_modules
+frontend/dist
+*.test
+coverage.out
+.DS_Store
