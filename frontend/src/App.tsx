@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, DatePicker, Drawer, Form, Segmented, Select, Spin, Tag, Typography } from 'antd'
+import { Alert, Button, DatePicker, Drawer, Form, Segmented, Select, Spin, Typography } from 'antd'
 import dayjs from 'dayjs'
 import { useId, useState } from 'react'
 import { APIError, readCatalog, readContext, readRoomDay, readRooms, type Catalog, type Room, type Selection } from './api'
@@ -28,10 +28,10 @@ function blockLabel(code: string, sections: number[]) {
 }
 
 function dayState(state: string) {
-  if (state === 'free') return { label: '空闲', color: 'success' }
-  if (state === 'unknown') return { label: '未知', color: 'warning' }
-  if (state === 'missing') return { label: '缺观测', color: 'default' }
-  return { label: '占用', color: 'error' }
+  if (state === 'free') return { label: '空闲', kind: 'free' }
+  if (state === 'unknown') return { label: '未知', kind: 'unknown' }
+  if (state === 'missing') return { label: '缺观测', kind: 'missing' }
+  return { label: '占用', kind: 'occupied' }
 }
 
 function ErrorNotice({ error, onRetry, reload }: { error: Error; onRetry: () => void; reload: () => void }) {
@@ -328,7 +328,7 @@ function RoomDayDrawer({ snapshot, date, room, onClose, reload }: {
                 <span className="day-block-code">{blockLabel(block.code, block.sections)}</span>
                 <span className="day-block-time">{block.start_time}–{block.end_time}</span>
               </span>
-              <Tag className="state-tag" color={state.color}>{state.label}</Tag>
+              <span className={`state-tag state-tag--${state.kind}`}>{state.label}</span>
             </li>
           })}
         </ul>)}
