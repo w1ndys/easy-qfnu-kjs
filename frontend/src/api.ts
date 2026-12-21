@@ -70,6 +70,7 @@ export type Selection = {
   date: string
   start_block: string
   end_block: string
+  q: string
 } & ({ building_id: string } | { campus_id: string })
 
 export interface DaySelection {

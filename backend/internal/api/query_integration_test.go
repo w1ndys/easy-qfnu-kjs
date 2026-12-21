@@ -4,7 +4,9 @@ import (
 	_ "embed"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/testdb"
@@ -33,6 +35,9 @@ func TestAvailableRoomsInvalidArguments(t *testing.T) {
 		"/api/v1/rooms/available?snapshot_id=" + fixtureID + "&date=2026-12-07&block=0102&campus_id=",
 		"/api/v1/rooms/available?snapshot_id=" + fixtureID + "&date=2026-12-7&building_id=WyJBIiwiQjEiXQ&block=0102",
 		"/api/v1/rooms/available?snapshot_id=" + fixtureID + "&date=2026-12-07&building_id=B1&block=0102",
+		availableRoomsURL + fixtureID + "&q=" + strings.Repeat("a", 81),
+		availableRoomsURL + fixtureID + "&q=%00",
+		availableRoomsURL + fixtureID + "&q=1&q=2",
 	} {
 		t.Run(query, func(t *testing.T) {
 			if query == "" {
@@ -40,6 +45,18 @@ func TestAvailableRoomsInvalidArguments(t *testing.T) {
 			}
 			assertQueryError(t, mux, query, http.StatusBadRequest, InvalidArgument)
 		})
+	}
+}
+
+func TestAvailableRoomsKeywordBoundary(t *testing.T) {
+	base := "snapshot_id=" + fixtureID + "&date=2026-12-07&campus_id=A&q="
+	keyword := strings.Repeat("教", 80)
+	q, ok := parseAvailableRoomsQuery(base + url.QueryEscape(keyword))
+	if !ok || q.Keyword != keyword {
+		t.Fatalf("80-rune keyword should be accepted, got ok=%v keyword=%q", ok, q.Keyword)
+	}
+	if _, ok := parseAvailableRoomsQuery(base + url.QueryEscape(keyword+"教")); ok {
+		t.Fatal("81-rune keyword should be rejected")
 	}
 }
 
@@ -110,6 +127,7 @@ func TestAvailableRoomsPostgres(t *testing.T) {
 	campusRooms := []any{wantRooms[0], map[string]any{
 		"upstream_room_id": "R1", "room_name": "301", "building_name": "测试实验楼", "campus_name": "样本校区", "building_id": "WyJBIiwiQjIiXQ",
 	}}
+	room301 := campusRooms[1]
 	assertRooms(campusRoomsURL+fixtureID, campusRooms)
 	assertRooms(route+"&campus_id=B&date=2026-12-07&block=0102", []any{map[string]any{
 		"upstream_room_id": "R1", "room_name": "201", "building_name": "测试教学楼", "campus_name": "另一校区", "building_id": "WyJCIiwiQjEiXQ",
@@ -120,6 +138,14 @@ func TestAvailableRoomsPostgres(t *testing.T) {
 	assertQueryError(t, mux, route+building+"&date=2026-12-08&block=0304", http.StatusUnprocessableEntity, InvalidBlock)
 	assertQueryError(t, mux, route+building+"&date=2026-12-06&block=0102", http.StatusUnprocessableEntity, DateOutOfCoverage)
 	assertQueryError(t, mux, route+"&building_id=WyJBIiwiQjkiXQ&date=2026-12-07&block=0102", http.StatusNotFound, NotFound)
+	const keywordRoute = route + "&campus_id=A&date=2026-12-07&block=0102&q="
+	assertRooms(keywordRoute+"10", wantRooms)
+	assertRooms(keywordRoute+"30", []any{room301})
+	assertRooms(keywordRoute+"0", campusRooms)
+	assertRooms(keywordRoute+"%25", []any{})
+	assertRooms(keywordRoute+"_", []any{})
+	assertRooms(keywordRoute+"999", []any{})
+	assertRooms(keywordRoute, campusRooms)
 
 	const rangeURL = route + "&campus_id=A&date=2026-12-09"
 	assertRooms(rangeURL+"&start_block=0102&end_block=0506", wantRooms)
@@ -127,6 +153,7 @@ func TestAvailableRoomsPostgres(t *testing.T) {
 	assertRooms(rangeURL+"&start_block=0304", wantRooms)
 	assertRooms(rangeURL, wantRooms)
 	assertRooms(rangeURL+"&start_block=0304&end_block=0304", campusRooms)
+	assertRooms(rangeURL+"&start_block=0102&end_block=0506&q=10", wantRooms)
 	assertRooms(route+building+"&date=2026-12-09&start_block=0304&end_block=0304", wantRooms)
 	assertQueryError(t, mux, rangeURL+"&start_block=0506&end_block=0102", http.StatusUnprocessableEntity, InvalidBlockRange)
 	assertQueryError(t, mux, rangeURL+"&end_block=9999", http.StatusUnprocessableEntity, InvalidBlock)

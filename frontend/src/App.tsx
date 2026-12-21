@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, DatePicker, Drawer, Form, Segmented, Select, Spin, Typography } from 'antd'
+import { Alert, Button, DatePicker, Drawer, Form, Input, Segmented, Select, Spin, Typography } from 'antd'
 import dayjs from 'dayjs'
 import { useEffect, useId, useState } from 'react'
 import { APIError, readCatalog, readContext, readRoomDay, readRoomDetails, readRooms, type Catalog, type Room, type RoomDetails, type Selection } from './api'
@@ -96,6 +96,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
   const [endCode, setEndCode] = useState<string>()
   const [request, setRequest] = useState<{ selection: Selection; attempt: number } | null>(null)
   const [selectedRoom, setSelectedRoom] = useState<Room | null>(null)
+  const [keyword, setKeyword] = useState('')
 
   const campuses = Array.from(new Map(catalog.buildings.map((building) => [building.campus_id, building.campus_name])))
   const buildings = campus ? catalog.buildings.filter((building) => building.campus_id === campus) : catalog.buildings
@@ -121,12 +122,26 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
     gcTime: 0,
   })
 
+  function resetResults() {
+    setRequest(null)
+    setSelectedRoom(null)
+    setKeyword('')
+  }
+
+  function applyKeyword(value: string) {
+    const q = value.trim()
+    setKeyword(value)
+    setRequest((previous) => previous && {
+      selection: { ...previous.selection, q },
+      attempt: previous.attempt + 1,
+    })
+  }
+
   function changeDate(value: string) {
     setDate(value)
     setStartCode(undefined)
     setEndCode(undefined)
-    setRequest(null)
-    setSelectedRoom(null)
+    resetResults()
   }
 
   function changeDateMode(mode: DateMode) {
@@ -143,8 +158,9 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
   function submit() {
     if (!location || !canQuery) return
     setSelectedRoom(null)
+    setKeyword('')
     setRequest((previous) => ({
-      selection: { snapshot_id: snapshot, ...location, date, start_block: startCode ?? '', end_block: endCode ?? '' },
+      selection: { snapshot_id: snapshot, ...location, date, start_block: startCode ?? '', end_block: endCode ?? '', q: '' },
       attempt: (previous?.attempt ?? 0) + 1,
     }))
   }
@@ -163,21 +179,20 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
                 onChange={(value) => {
                   setCampus(value)
                   setBuildingID(undefined)
-                  setRequest(null)
-                  setSelectedRoom(null)
+                  resetResults()
                 }} />
             </Form.Item>
             <Form.Item label="教学楼" htmlFor={`${fieldId}-building`} required={!campus}>
               <Select id={`${fieldId}-building`} aria-required={!campus} allowClear value={buildingID}
-                placeholder={campus ? '全部教学楼' : '请选择教学楼'}
+                showSearch optionFilterProp="label"
+                placeholder={campus ? '搜索教学楼，可留空' : '搜索或选择教学楼'}
                 options={buildings.map((item) => ({
                   value: item.building_id,
                   label: campus ? item.building_name : `${item.building_name} · ${item.campus_name}`,
                 }))}
                 onChange={(value) => {
                   setBuildingID(value)
-                  setRequest(null)
-                  setSelectedRoom(null)
+                  resetResults()
                 }} />
             </Form.Item>
             <Form.Item className="date-field" label={dateMode === 'custom' ? '日期' : `日期 ${date}`} required>
@@ -198,8 +213,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
                 placeholder="默认第一大节" options={blockOptions}
                 onChange={(value) => {
                   setStartCode(value)
-                  setRequest(null)
-                  setSelectedRoom(null)
+                  resetResults()
                 }} />
             </Form.Item>
             <Form.Item label="终止大节" htmlFor={`${fieldId}-end-block`}
@@ -208,8 +222,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
                 aria-invalid={reversed} placeholder="默认最后大节" options={blockOptions}
                 onChange={(value) => {
                   setEndCode(value)
-                  setRequest(null)
-                  setSelectedRoom(null)
+                  resetResults()
                 }} />
             </Form.Item>
             <div className="query-action">
@@ -226,14 +239,24 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
         </Form>
       </section>
       {request && <section className="panel" aria-labelledby="results-title" aria-live="polite" aria-busy={rooms.isFetching}>
-        <div className="panel-heading results-heading">
-          <div className="results-title-row">
-            <Title level={2} id="results-title" className="panel-title">空闲教室</Title>
-            {rooms.isSuccess && <span className="count-badge">{rooms.data.length} 间</span>}
+        <div className="results-bar">
+          <div className="results-info">
+            <div className="results-title-row">
+              <Title level={2} id="results-title" className="panel-title">空闲教室</Title>
+              {rooms.isSuccess && <span className="count-badge">{rooms.data.length} 间</span>}
+            </div>
+            {rooms.isSuccess && <Text type="secondary" className="result-context">
+              {allBuildings ? campusName : building?.building_name} · {date} · {startBlock?.start_time}–{endBlock?.end_time}
+            </Text>}
           </div>
-          {rooms.isSuccess && <Text type="secondary" className="result-context">
-            {allBuildings ? campusName : building?.building_name} · {date} · {startBlock?.start_time}–{endBlock?.end_time}
-          </Text>}
+          <Input.Search className="room-keyword" aria-label="按房名筛选" placeholder="按房名筛选" allowClear
+            enterButton="搜索" value={keyword}
+            onChange={(event) => {
+              const value = event.target.value
+              setKeyword(value)
+              if (value === '' && request.selection.q) applyKeyword('')
+            }}
+            onSearch={applyKeyword} />
         </div>
         {rooms.isPending && <div className="state-inline" role="status"><Spin size="small" /> <Text>正在查询空闲教室…</Text></div>}
         {rooms.isError && <ErrorNotice error={rooms.error} onRetry={() => void rooms.refetch()} reload={reload} />}

@@ -2,6 +2,8 @@
 
 结果中的教室可按 `building_id` 和 `upstream_room_id` 查看[教室全天状态查询](room-day.md)。
 
+可选参数 `q` 支持按来源房名做字面包含过滤，见[空闲查询房名关键词](room-search.md)。
+
 ## 已实现的接口
 
 - `GET /api/v1/context` 返回 `data.has_data`，有当前快照时带 `meta.snapshot_id`。客户端用这个编号发起后续查询。
