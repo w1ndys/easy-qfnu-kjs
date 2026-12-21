@@ -1,12 +1,15 @@
 package config
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestSchedulingRequiresCredentialsAndOCR(t *testing.T) {
-	for _, key := range []string{"SYNC_BUILDINGS", "JW_USERNAME", "JW_PASSWORD", "OCR_BASE_URL", "SYNC_ENABLED", "SYNC_CRON", "UPSTREAM_INTERVAL", "UPSTREAM_TIMEOUT", "OCR_TIMEOUT", "SYNC_TIMEOUT", "SNAPSHOT_RETENTION", "SYNC_ALLOW_PARTIAL", "PUBLIC_RATE_LIMIT_PER_MINUTE", "PUBLIC_RATE_LIMIT_BURST", "PUBLIC_TRUSTED_PROXIES"} {
+	for _, key := range []string{"SYNC_BUILDINGS", "JW_USERNAME", "JW_PASSWORD", "OCR_BASE_URL", "SYNC_ENABLED", "SYNC_CRON", "UPSTREAM_INTERVAL", "UPSTREAM_TIMEOUT", "OCR_TIMEOUT", "SYNC_TIMEOUT", "SNAPSHOT_RETENTION", "SYNC_ALLOW_PARTIAL", "PUBLIC_RATE_LIMIT_PER_MINUTE", "PUBLIC_RATE_LIMIT_BURST", "PUBLIC_TRUSTED_PROXIES", "PUBLIC_STALE_AFTER"} {
 		t.Setenv(key, "")
 	}
-	for key, value := range map[string]string{"DATABASE_URL": "postgres://example.invalid/test", "SYNC_ENABLED": "false", "SYNC_CRON": "0 3 * * *", "UPSTREAM_INTERVAL": "1s", "UPSTREAM_TIMEOUT": "30s", "OCR_TIMEOUT": "15s", "SYNC_TIMEOUT": "24h", "SNAPSHOT_RETENTION": "24h", "SYNC_ALLOW_PARTIAL": "false", "PUBLIC_RATE_LIMIT_PER_MINUTE": "60", "PUBLIC_RATE_LIMIT_BURST": "10", "PUBLIC_TRUSTED_PROXIES": ""} {
+	for key, value := range map[string]string{"DATABASE_URL": "postgres://example.invalid/test", "SYNC_ENABLED": "false", "SYNC_CRON": "0 3 * * *", "UPSTREAM_INTERVAL": "1s", "UPSTREAM_TIMEOUT": "30s", "OCR_TIMEOUT": "15s", "SYNC_TIMEOUT": "24h", "SNAPSHOT_RETENTION": "24h", "SYNC_ALLOW_PARTIAL": "false", "PUBLIC_RATE_LIMIT_PER_MINUTE": "60", "PUBLIC_RATE_LIMIT_BURST": "10", "PUBLIC_TRUSTED_PROXIES": "", "PUBLIC_STALE_AFTER": "168h"} {
 		t.Setenv(key, value)
 	}
 	c, e := Load()
@@ -37,15 +40,15 @@ func TestSchedulingRequiresCredentialsAndOCR(t *testing.T) {
 	}
 	t.Setenv("SYNC_CRON", "0 3 * * *")
 	c, e = Load()
-	if e != nil || c.PublicRateLimitPerMinute != 60 || c.PublicRateLimitBurst != 10 || len(c.PublicTrustedProxies) != 0 {
+	if e != nil || c.PublicRateLimitPerMinute != 60 || c.PublicRateLimitBurst != 10 || len(c.PublicTrustedProxies) != 0 || c.PublicStaleAfter != 7*24*time.Hour {
 		t.Fatalf("public rate limit defaults = %+v, %v", c, e)
 	}
-	for key, value := range map[string]string{"PUBLIC_RATE_LIMIT_PER_MINUTE": "0", "PUBLIC_RATE_LIMIT_BURST": "bad", "PUBLIC_TRUSTED_PROXIES": "not-an-ip"} {
+	for key, value := range map[string]string{"PUBLIC_RATE_LIMIT_PER_MINUTE": "0", "PUBLIC_RATE_LIMIT_BURST": "bad", "PUBLIC_TRUSTED_PROXIES": "not-an-ip", "PUBLIC_STALE_AFTER": "bad"} {
 		t.Setenv(key, value)
 		if _, e = Load(); e == nil {
 			t.Fatalf("invalid %s was accepted", key)
 		}
-		t.Setenv(key, map[string]string{"PUBLIC_RATE_LIMIT_PER_MINUTE": "60", "PUBLIC_RATE_LIMIT_BURST": "10", "PUBLIC_TRUSTED_PROXIES": ""}[key])
+		t.Setenv(key, map[string]string{"PUBLIC_RATE_LIMIT_PER_MINUTE": "60", "PUBLIC_RATE_LIMIT_BURST": "10", "PUBLIC_TRUSTED_PROXIES": "", "PUBLIC_STALE_AFTER": "168h"}[key])
 	}
 	t.Setenv("PUBLIC_TRUSTED_PROXIES", "127.0.0.1,10.0.0.0/8")
 	if c, e = Load(); e != nil || len(c.PublicTrustedProxies) != 2 {

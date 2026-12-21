@@ -1,6 +1,6 @@
 # 05 公开查询页：需求
 
-状态：已实现[首个单大节查询交互](first-query.md)、[楼名与房名模糊匹配](room-search.md)、[空闲教室结果分页](room-pagination.md)、[教室全天状态抽屉](room-day-drawer.md)、[占用详情展开](room-details.md)、[查询异常提示](error-states.md)和[移动端优先布局重构](mobile-first-layout.md)。下文是后续阶段草案。依赖：04。对应 PRD 第 5.1 节及 P04/P05。
+状态：已实现[首个单大节查询交互](first-query.md)、[楼名与房名模糊匹配](room-search.md)、[空闲教室结果分页](room-pagination.md)、[教室全天状态抽屉](room-day-drawer.md)、[占用详情展开](room-details.md)、[查询异常提示](error-states.md)、[数据较旧与详情不完整提示](data-freshness.md)和[移动端优先布局重构](mobile-first-layout.md)。下文是后续阶段草案。依赖：04。对应 PRD 第 5.1 节及 P04/P05。
 
 ## 范围
 

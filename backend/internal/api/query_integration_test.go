@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/testdb"
 )
@@ -74,14 +75,33 @@ func TestAvailableRoomsPostgres(t *testing.T) {
 
 	assertContext := func(wantSnapshot string) {
 		t.Helper()
-		want := map[string]any{
-			"data": map[string]any{"has_data": wantSnapshot != ""},
-			"meta": map[string]any{},
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/context", nil))
+		body, _ := readResponse(t, w, http.StatusOK)
+		data, _ := body["data"].(map[string]any)
+		meta, _ := body["meta"].(map[string]any)
+		if data["has_data"] != (wantSnapshot != "") {
+			t.Fatalf("context = %v, want snapshot %q", body, wantSnapshot)
 		}
-		if wantSnapshot != "" {
-			want["meta"].(map[string]any)["snapshot_id"] = wantSnapshot
+		if wantSnapshot == "" {
+			if len(data) != 1 || len(meta) != 0 {
+				t.Fatalf("empty context = %v", body)
+			}
+			return
 		}
-		assertQueryData(t, mux, "/api/v1/context", want)
+		if meta["snapshot_id"] != wantSnapshot {
+			t.Fatalf("context meta = %v, want snapshot %q", meta, wantSnapshot)
+		}
+		if _, ok := data["details_complete"].(bool); !ok {
+			t.Fatalf("context missing details_complete: %v", data)
+		}
+		if _, ok := data["is_stale"].(bool); !ok {
+			t.Fatalf("context missing is_stale: %v", data)
+		}
+		syncedAt, _ := data["synced_at"].(string)
+		if _, err := time.Parse(time.RFC3339, syncedAt); err != nil {
+			t.Fatalf("context synced_at = %q: %v", syncedAt, err)
+		}
 	}
 	const catalogURL = "/api/v1/catalog?snapshot_id="
 	assertContext("")

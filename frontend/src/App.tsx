@@ -22,6 +22,17 @@ function shanghaiToday() {
   return `${part('year')}-${part('month')}-${part('day')}`
 }
 
+function formatSyncedAt(value: string) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const parts = new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date)
+  const part = (type: string) => parts.find((item) => item.type === type)?.value
+  return `${part('year')}-${part('month')}-${part('day')} ${part('hour')}:${part('minute')}`
+}
+
 function blockLabel(code: string, sections: number[]) {
   const first = sections[0]?.toString().padStart(2, '0')
   const last = sections.at(-1)?.toString().padStart(2, '0')
@@ -70,19 +81,24 @@ export function App() {
     client.removeQueries({ queryKey: ['catalog'] })
     setRevision((value) => value + 1)
   }
+  const stale = context.data?.is_stale === true
+  const detailsIncomplete = context.data ? !context.data.details_complete : false
+  const syncedAt = formatSyncedAt(context.data?.synced_at ?? '')
 
   return (
     <main className="page">
       <header className="topbar">
         <Title className="page-title">曲奇查空教室助手</Title>
         <Text className="page-subtitle">本服务由微信公众号「曲奇味卷卷」提供技术支持</Text>
+        {stale && <Text className="status-note">数据较旧{syncedAt ? `：上次同步于 ${syncedAt}（北京时间）` : ''}</Text>}
+        {detailsIncomplete && <Text className="status-note">占用详情不完整：部分占用说明未采集</Text>}
       </header>
       {context.isPending && <LoadingPanel>正在读取数据</LoadingPanel>}
       {context.isError && <section className="panel">
         <ErrorNotice error={context.error} onRetry={() => void context.refetch()} reload={reload} />
       </section>}
       {context.isSuccess && (context.data
-        ? <Snapshot key={`${context.data}-${revision}`} id={context.data} reload={reload} />
+        ? <Snapshot key={`${context.data.snapshot_id}-${revision}`} id={context.data.snapshot_id} reload={reload} />
         : <section className="panel state-panel state-panel--stack">
           <Text>暂无已发布的数据</Text>
           <Button onClick={reload}>刷新数据</Button>
