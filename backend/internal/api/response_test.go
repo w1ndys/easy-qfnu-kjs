@@ -64,6 +64,7 @@ func TestWriteError(t *testing.T) {
 		{SnapshotExpired, 410, "snapshot_expired"},
 		{DateOutOfCoverage, 422, "date_out_of_coverage"},
 		{InvalidBlock, 422, "invalid_block"},
+		{RunNotFound, 404, "run_not_found"},
 		{InvalidCredentials, 401, "invalid_credentials"},
 		{Unauthorized, 401, "unauthorized"},
 		{Forbidden, 403, "forbidden"},

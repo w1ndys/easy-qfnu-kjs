@@ -122,6 +122,38 @@ export interface AdminOverview {
   next_sync_at?: string
 }
 
+export interface AdminRunPage {
+  items: AdminRun[]
+  page: number
+  page_size: number
+  total: number
+}
+
+export interface AdminRunDetail extends AdminRun {
+  term: string | null
+  buildings: string[]
+  allow_partial: boolean
+  cancel_requested: boolean
+}
+
+export interface AdminRunError {
+  id: number
+  phase: string
+  campus_id: string | null
+  building_id: string | null
+  week: number | null
+  observation_id: number | null
+  code: string
+  created_at: string
+}
+
+export interface AdminRunErrorPage {
+  items: AdminRunError[]
+  page: number
+  page_size: number
+  total: number
+}
+
 export type Selection = {
   snapshot_id: string
   date: string
@@ -226,5 +258,22 @@ export async function adminLogout(csrfToken: string) {
 
 export async function adminOverview(signal: AbortSignal) {
   const response = await request<AdminOverview>('admin/overview', { signal })
+  return response.data
+}
+
+export async function adminRuns(page: number, pageSize: number, signal: AbortSignal) {
+  const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) })
+  const response = await get<AdminRunPage>(`admin/runs?${query}`, signal)
+  return response.data
+}
+
+export async function adminRun(id: string, signal: AbortSignal) {
+  const response = await get<AdminRunDetail>(`admin/runs/${encodeURIComponent(id)}`, signal)
+  return response.data
+}
+
+export async function adminRunErrors(id: string, page: number, pageSize: number, signal: AbortSignal) {
+  const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) })
+  const response = await get<AdminRunErrorPage>(`admin/runs/${encodeURIComponent(id)}/errors?${query}`, signal)
   return response.data
 }

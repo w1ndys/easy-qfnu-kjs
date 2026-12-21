@@ -3,10 +3,28 @@
 DELETE FROM active_snapshot WHERE snapshot_id = '74980120-5200-4000-8000-000000000001';
 DELETE FROM snapshots WHERE id = '74980120-5200-4000-8000-000000000001';
 DELETE FROM sync_runs WHERE id = '74980120-5200-4000-8000-000000000001';
+DELETE FROM sync_runs WHERE id IN ('74980120-5200-4000-8000-000000000002', '74980120-5200-4000-8000-000000000003');
 
 INSERT INTO sync_runs (id, trigger, state, phase, scope, term, finished_at)
 VALUES ('74980120-5200-4000-8000-000000000001', 'query_fixture', 'succeeded',
         'published', '{}', 'preview', now());
+
+INSERT INTO sync_runs (id, trigger, state, phase, started_at, finished_at, scope, term,
+                       matrices_total, matrices_done, details_total, details_done, details_failed, error_code)
+VALUES
+    ('74980120-5200-4000-8000-000000000002', 'cron', 'failed', 'matrices',
+     now() - interval '2 days', now() - interval '2 days' + interval '8 minutes',
+     '{"buildings":["测试教学楼"]}', 'preview', 12, 5, 0, 0, 0, 'upstream:matrix'),
+    ('74980120-5200-4000-8000-000000000003', 'cli', 'partial', 'published',
+     now() - interval '1 day', now() - interval '1 day' + interval '3 minutes',
+     '{"buildings":["测试教学楼"],"allow_partial":true}', 'preview', 1, 1, 100, 92, 8, NULL);
+
+INSERT INTO sync_errors (run_id, phase, campus_id, building_id, week, observation_id, code)
+VALUES
+    ('74980120-5200-4000-8000-000000000002', 'matrices', 'A', 'B1', 2, NULL, 'upstream:matrix'),
+    ('74980120-5200-4000-8000-000000000002', 'matrices', 'A', 'B2', 3, NULL, 'upstream:timeout'),
+    ('74980120-5200-4000-8000-000000000003', 'details', 'A', 'B1', 1, 12345, 'details_parse'),
+    ('74980120-5200-4000-8000-000000000003', 'details', 'A', 'B2', 1, 67890, 'details_timeout');
 
 INSERT INTO snapshots (id, state, term, mode, first_monday, coverage_start, coverage_end, published_at, details_complete)
 SELECT '74980120-5200-4000-8000-000000000001', 'published', 'preview', 'fixture',

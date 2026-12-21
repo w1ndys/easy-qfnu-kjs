@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,6 +67,9 @@ func RegisterAdminRoutes(mux *http.ServeMux, s *store.Store, cfg AdminConfig) {
 	mux.HandleFunc("GET /api/v1/admin/session", h.session)
 	mux.HandleFunc("DELETE /api/v1/admin/session", h.logout)
 	mux.HandleFunc("GET /api/v1/admin/overview", h.overview)
+	mux.HandleFunc("GET /api/v1/admin/runs", h.runs)
+	mux.HandleFunc("GET /api/v1/admin/runs/{id}", h.runDetail)
+	mux.HandleFunc("GET /api/v1/admin/runs/{id}/errors", h.runErrors)
 }
 
 func (h *adminHandler) configured() bool {
@@ -193,6 +197,40 @@ type adminRunResponse struct {
 	ErrorCode     *string `json:"error_code"`
 }
 
+type adminRunDetailResponse struct {
+	adminRunResponse
+	Term            *string  `json:"term"`
+	Buildings       []string `json:"buildings"`
+	AllowPartial    bool     `json:"allow_partial"`
+	CancelRequested bool     `json:"cancel_requested"`
+}
+
+type adminRunErrorResponse struct {
+	ID            int64   `json:"id"`
+	Phase         string  `json:"phase"`
+	CampusID      *string `json:"campus_id"`
+	BuildingID    *string `json:"building_id"`
+	Week          *int    `json:"week"`
+	ObservationID *int64  `json:"observation_id"`
+	Code          string  `json:"code"`
+	CreatedAt     string  `json:"created_at"`
+}
+
+func adminRunView(run store.AdminRun) adminRunResponse {
+	var finished *string
+	if run.FinishedAt != nil {
+		formatted := run.FinishedAt.UTC().Format(time.RFC3339)
+		finished = &formatted
+	}
+	return adminRunResponse{
+		ID: run.ID, Trigger: run.Trigger, State: run.State, Phase: run.Phase,
+		StartedAt: run.StartedAt.UTC().Format(time.RFC3339), FinishedAt: finished,
+		MatricesTotal: run.MatricesTotal, MatricesDone: run.MatricesDone,
+		DetailsTotal: run.DetailsTotal, DetailsDone: run.DetailsDone,
+		DetailsFailed: run.DetailsFailed, ErrorCode: run.ErrorCode,
+	}
+}
+
 func (h *adminHandler) overview(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	_, ok, err := h.authenticate(r)
@@ -222,19 +260,8 @@ func (h *adminHandler) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	var run *adminRunResponse
 	if overview.LatestRun != nil {
-		var finished *string
-		if overview.LatestRun.FinishedAt != nil {
-			formatted := overview.LatestRun.FinishedAt.UTC().Format(time.RFC3339)
-			finished = &formatted
-		}
-		run = &adminRunResponse{
-			ID: overview.LatestRun.ID, Trigger: overview.LatestRun.Trigger,
-			State: overview.LatestRun.State, Phase: overview.LatestRun.Phase,
-			StartedAt: overview.LatestRun.StartedAt.UTC().Format(time.RFC3339), FinishedAt: finished,
-			MatricesTotal: overview.LatestRun.MatricesTotal, MatricesDone: overview.LatestRun.MatricesDone,
-			DetailsTotal: overview.LatestRun.DetailsTotal, DetailsDone: overview.LatestRun.DetailsDone,
-			DetailsFailed: overview.LatestRun.DetailsFailed, ErrorCode: overview.LatestRun.ErrorCode,
-		}
+		value := adminRunView(*overview.LatestRun)
+		run = &value
 	}
 	nextSync := ""
 	if h.cfg.SyncEnabled {
@@ -248,6 +275,146 @@ func (h *adminHandler) overview(w http.ResponseWriter, r *http.Request) {
 		SyncEnabled bool                   `json:"sync_enabled"`
 		NextSyncAt  string                 `json:"next_sync_at,omitempty"`
 	}{snapshot, run, h.cfg.SyncEnabled, nextSync})
+}
+
+func (h *adminHandler) runs(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, ok, err := h.authenticate(r); err != nil {
+		WriteError(w, queryErrorCode(err))
+		return
+	} else if !ok {
+		WriteError(w, Unauthorized)
+		return
+	}
+	page, pageSize, ok := parseAdminPage(r.URL.RawQuery)
+	if !ok {
+		WriteError(w, InvalidArgument)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	result, err := h.store.ListAdminRuns(ctx, page, pageSize)
+	if err != nil {
+		WriteError(w, queryErrorCode(err))
+		return
+	}
+	items := make([]adminRunResponse, 0, len(result.Items))
+	for _, run := range result.Items {
+		items = append(items, adminRunView(run))
+	}
+	WriteData(w, "", Page[adminRunResponse]{Items: items, Page: page, PageSize: pageSize, Total: result.Total})
+}
+
+func (h *adminHandler) runDetail(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, ok, err := h.authenticate(r); err != nil {
+		WriteError(w, queryErrorCode(err))
+		return
+	} else if !ok {
+		WriteError(w, Unauthorized)
+		return
+	}
+	id := r.PathValue("id")
+	if !snapshotIDPattern.MatchString(id) {
+		WriteError(w, InvalidArgument)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	detail, err := h.store.ReadAdminRun(ctx, id)
+	if errors.Is(err, store.ErrAdminRunNotFound) {
+		WriteError(w, RunNotFound)
+		return
+	}
+	if err != nil {
+		WriteError(w, queryErrorCode(err))
+		return
+	}
+	WriteData(w, "", adminRunDetailResponse{
+		adminRunResponse: adminRunView(detail.AdminRun),
+		Term:             detail.Term, Buildings: detail.Buildings,
+		AllowPartial: detail.AllowPartial, CancelRequested: detail.CancelRequested,
+	})
+}
+
+func (h *adminHandler) runErrors(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, ok, err := h.authenticate(r); err != nil {
+		WriteError(w, queryErrorCode(err))
+		return
+	} else if !ok {
+		WriteError(w, Unauthorized)
+		return
+	}
+	id := r.PathValue("id")
+	if !snapshotIDPattern.MatchString(id) {
+		WriteError(w, InvalidArgument)
+		return
+	}
+	page, pageSize, ok := parseAdminPage(r.URL.RawQuery)
+	if !ok {
+		WriteError(w, InvalidArgument)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	result, err := h.store.ListAdminRunErrors(ctx, id, page, pageSize)
+	if errors.Is(err, store.ErrAdminRunNotFound) {
+		WriteError(w, RunNotFound)
+		return
+	}
+	if err != nil {
+		WriteError(w, queryErrorCode(err))
+		return
+	}
+	items := make([]adminRunErrorResponse, 0, len(result.Items))
+	for _, item := range result.Items {
+		items = append(items, adminRunErrorResponse{
+			ID: item.ID, Phase: item.Phase, CampusID: item.CampusID, BuildingID: item.BuildingID,
+			Week: item.Week, ObservationID: item.ObservationID, Code: item.Code,
+			CreatedAt: item.CreatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	WriteData(w, "", Page[adminRunErrorResponse]{Items: items, Page: page, PageSize: pageSize, Total: result.Total})
+}
+
+func parseAdminPage(raw string) (int, int, bool) {
+	if len(raw) > 1024 {
+		return 0, 0, false
+	}
+	page, pageSize := 1, 20
+	if raw == "" {
+		return page, pageSize, true
+	}
+	args, err := url.ParseQuery(raw)
+	if err != nil {
+		return 0, 0, false
+	}
+	for key, values := range args {
+		if len(values) != 1 {
+			return 0, 0, false
+		}
+		switch key {
+		case "page", "page_size":
+		default:
+			return 0, 0, false
+		}
+	}
+	if args.Has("page") {
+		value, err := strconv.Atoi(args.Get("page"))
+		if err != nil || value < 1 {
+			return 0, 0, false
+		}
+		page = value
+	}
+	if args.Has("page_size") {
+		value, err := strconv.Atoi(args.Get("page_size"))
+		if err != nil || value < 1 || value > 100 {
+			return 0, 0, false
+		}
+		pageSize = value
+	}
+	return page, pageSize, true
 }
 
 func (h *adminHandler) authenticate(r *http.Request) (adminAuth, bool, error) {

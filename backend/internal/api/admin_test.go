@@ -214,3 +214,100 @@ func TestAdminOverview(t *testing.T) {
 		t.Fatalf("next_sync_at = %q: %v", next, err)
 	}
 }
+
+func TestAdminRunsAndErrors(t *testing.T) {
+	s := testdb.Open(t)
+	mux := http.NewServeMux()
+	RegisterAdminRoutes(mux, s, adminTestConfig(t))
+	assertErrorCode := func(w *httptest.ResponseRecorder, status int, code ErrorCode) {
+		t.Helper()
+		body, _ := readResponse(t, w, status)
+		if body["error"].(map[string]any)["code"] != string(code) {
+			t.Fatalf("error = %v, want %s", body, code)
+		}
+	}
+	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs", "", nil, nil), http.StatusUnauthorized, Unauthorized)
+	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs/11111111-1111-4111-8111-111111111111", "", nil, nil), http.StatusUnauthorized, Unauthorized)
+	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs/11111111-1111-4111-8111-111111111111/errors", "", nil, nil), http.StatusUnauthorized, Unauthorized)
+
+	const run1 = "11111111-1111-4111-8111-111111111111"
+	const run2 = "22222222-2222-4222-8222-222222222222"
+	const run3 = "33333333-3333-4333-8333-333333333333"
+	if _, err := s.Pool.Exec(t.Context(), `
+		INSERT INTO sync_runs (id, trigger, state, phase, started_at, finished_at, scope, term,
+		                       matrices_total, matrices_done, details_total, details_done, details_failed, error_code)
+		VALUES
+		  ($1, 'cli', 'succeeded', 'published', now() - interval '3 hours', now() - interval '2 hours',
+		   '{"buildings":["格物楼"],"allow_partial":true}', '2026-2027-1', 12, 12, 100, 98, 0, NULL),
+		  ($2, 'cron', 'failed', 'matrices', now() - interval '2 hours', now() - interval '1 hour',
+		   '{}', NULL, 12, 5, 0, 0, 0, 'upstream:matrix'),
+		  ($3, 'cli', 'running', 'details', now() - interval '1 hour', NULL,
+		   '{"allow_partial":false}', NULL, 12, 12, 100, 20, 2, NULL)`, run1, run2, run3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(t.Context(), `
+		INSERT INTO sync_errors (run_id, phase, campus_id, building_id, week, observation_id, code)
+		VALUES
+		  ($1, 'matrices', 'A', 'B1', 3, NULL, 'upstream:matrix'),
+		  ($1, 'details', NULL, NULL, NULL, 12345, 'details_parse'),
+		  ($1, 'details', 'A', 'B2', 4, 67890, 'details_timeout')`, run2); err != nil {
+		t.Fatal(err)
+	}
+	cookie, _ := adminLogin(t, mux)
+
+	w := adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs?page_size=2", "", nil, cookie)
+	body, _ := readResponse(t, w, http.StatusOK)
+	data := body["data"].(map[string]any)
+	items := data["items"].([]any)
+	if len(items) != 2 || data["page"] != 1.0 || data["page_size"] != 2.0 || data["total"] != 3.0 {
+		t.Fatalf("runs page = %v", data)
+	}
+	first := items[0].(map[string]any)
+	second := items[1].(map[string]any)
+	if first["id"] != run3 || first["state"] != "running" || first["phase"] != "details" ||
+		first["finished_at"] != nil || first["details_failed"] != 2.0 ||
+		second["id"] != run2 || second["error_code"] != "upstream:matrix" {
+		t.Fatalf("runs order/fields = %v", items)
+	}
+	w = adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs?page=2&page_size=2", "", nil, cookie)
+	body, _ = readResponse(t, w, http.StatusOK)
+	items = body["data"].(map[string]any)["items"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["id"] != run1 {
+		t.Fatalf("runs second page = %v", items)
+	}
+	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs?page=0", "", nil, cookie), http.StatusBadRequest, InvalidArgument)
+	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs?page_size=101", "", nil, cookie), http.StatusBadRequest, InvalidArgument)
+
+	w = adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs/"+run1, "", nil, cookie)
+	body, _ = readResponse(t, w, http.StatusOK)
+	detail := body["data"].(map[string]any)
+	buildings := detail["buildings"].([]any)
+	if detail["id"] != run1 || detail["term"] != "2026-2027-1" || len(buildings) != 1 ||
+		buildings[0] != "格物楼" || detail["allow_partial"] != true || detail["cancel_requested"] != false {
+		t.Fatalf("run detail = %v", detail)
+	}
+	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs/44444444-4444-4444-8444-444444444444", "", nil, cookie), http.StatusNotFound, RunNotFound)
+	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs/not-a-uuid", "", nil, cookie), http.StatusBadRequest, InvalidArgument)
+
+	w = adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs/"+run2+"/errors?page_size=2", "", nil, cookie)
+	body, _ = readResponse(t, w, http.StatusOK)
+	errorPage := body["data"].(map[string]any)
+	errorItems := errorPage["items"].([]any)
+	if len(errorItems) != 2 || errorPage["total"] != 3.0 {
+		t.Fatalf("run errors page = %v", errorPage)
+	}
+	firstError := errorItems[0].(map[string]any)
+	secondError := errorItems[1].(map[string]any)
+	if firstError["phase"] != "matrices" || firstError["campus_id"] != "A" || firstError["week"] != 3.0 ||
+		firstError["code"] != "upstream:matrix" || secondError["campus_id"] != nil ||
+		secondError["observation_id"] != 12345.0 {
+		t.Fatalf("run error fields = %v", errorItems)
+	}
+	w = adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs/"+run2+"/errors?page=2&page_size=2", "", nil, cookie)
+	body, _ = readResponse(t, w, http.StatusOK)
+	if items := body["data"].(map[string]any)["items"].([]any); len(items) != 1 || items[0].(map[string]any)["code"] != "details_timeout" {
+		t.Fatalf("run errors second page = %v", items)
+	}
+	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs/"+run2+"/errors?page=0", "", nil, cookie), http.StatusBadRequest, InvalidArgument)
+	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs/44444444-4444-4444-8444-444444444444/errors", "", nil, cookie), http.StatusNotFound, RunNotFound)
+}
