@@ -72,6 +72,10 @@ func RegisterQueryRoutes(mux *http.ServeMux, s *store.Store, staleAfter ...time.
 	mux.HandleFunc("GET /api/v1/rooms/details", func(w http.ResponseWriter, r *http.Request) {
 		writeRoomDetails(w, r, s)
 	})
+
+	mux.HandleFunc("GET /api/v1/screen", func(w http.ResponseWriter, r *http.Request) {
+		writeScreenSummary(w, r, s)
+	})
 }
 
 func writeContext(w http.ResponseWriter, r *http.Request, s *store.Store, staleAfter time.Duration) {
