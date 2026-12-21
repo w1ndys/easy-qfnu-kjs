@@ -13,7 +13,7 @@ import (
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/store"
 )
 
-func Open(t *testing.T) *store.Store {
+func Open(t testing.TB) *store.Store {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
