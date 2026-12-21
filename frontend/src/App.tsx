@@ -54,7 +54,6 @@ export function App() {
   return (
     <main className="page">
       <header className="topbar">
-        <Text className="university">曲阜师范大学</Text>
         <Title className="page-title">空教室查询</Title>
       </header>
       {context.isPending && <LoadingPanel>正在读取数据</LoadingPanel>}
