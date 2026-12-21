@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Col, DatePicker, Empty, Flex, Form, Row, Segmented, Select, Spin, Typography } from 'antd'
+import { Alert, Button, Card, Col, DatePicker, Drawer, Empty, Flex, Form, Row, Segmented, Select, Spin, Tag, Typography } from 'antd'
 import dayjs from 'dayjs'
 import { useId, useState } from 'react'
-import { APIError, readCatalog, readContext, readRooms, type Catalog, type Room, type Selection } from './api'
+import { APIError, readCatalog, readContext, readRoomDay, readRooms, type Catalog, type Room, type Selection } from './api'
 
 const { Paragraph, Text, Title } = Typography
 const dateFormat = 'YYYY-MM-DD'
@@ -19,6 +19,19 @@ function shanghaiToday() {
   }).formatToParts(new Date())
   const part = (type: string) => parts.find((item) => item.type === type)?.value
   return `${part('year')}-${part('month')}-${part('day')}`
+}
+
+function blockLabel(code: string, sections: number[]) {
+  const first = sections[0]?.toString().padStart(2, '0')
+  const last = sections.at(-1)?.toString().padStart(2, '0')
+  return first === last ? first ?? code : `${first}-${last}`
+}
+
+function dayState(state: string) {
+  if (state === 'free') return { label: '空闲', color: 'success' }
+  if (state === 'unknown') return { label: '未知', color: 'warning' }
+  if (state === 'missing') return { label: '缺观测', color: 'default' }
+  return { label: '占用', color: 'error' }
 }
 
 function ErrorNotice({ error, onRetry, reload }: { error: Error; onRetry: () => void; reload: () => void }) {
@@ -79,6 +92,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
   const [startCode, setStartCode] = useState<string>()
   const [endCode, setEndCode] = useState<string>()
   const [request, setRequest] = useState<{ selection: Selection; attempt: number } | null>(null)
+  const [selectedRoom, setSelectedRoom] = useState<Room | null>(null)
 
   const campuses = Array.from(new Map(catalog.buildings.map((building) => [building.campus_id, building.campus_name])))
   const buildings = campus ? catalog.buildings.filter((building) => building.campus_id === campus) : catalog.buildings
@@ -97,9 +111,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
   const reversed = !!startBlock && !!endBlock && startIndex > endIndex
   const canQuery = !!location && dateCovered && !!startBlock && !!endBlock && !reversed
   const blockOptions = blocks.map((item) => {
-    const first = item.sections[0]?.toString().padStart(2, '0')
-    const last = item.sections.at(-1)?.toString().padStart(2, '0')
-    const sections = first === last ? first ?? item.code : `${first}-${last}`
+    const sections = blockLabel(item.code, item.sections)
     return { value: item.code, label: `${sections} ${item.start_time}–${item.end_time}` }
   })
   const rooms = useQuery({
@@ -114,6 +126,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
     setStartCode(undefined)
     setEndCode(undefined)
     setRequest(null)
+    setSelectedRoom(null)
   }
 
   function changeDateMode(mode: DateMode) {
@@ -129,6 +142,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
 
   function submit() {
     if (!location || !canQuery) return
+    setSelectedRoom(null)
     setRequest((previous) => ({
       selection: { snapshot_id: snapshot, ...location, date, start_block: startCode ?? '', end_block: endCode ?? '' },
       attempt: (previous?.attempt ?? 0) + 1,
@@ -158,6 +172,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
                       setCampus(value)
                       setBuildingID(undefined)
                       setRequest(null)
+                      setSelectedRoom(null)
                     }} />
                 </Form.Item>
               </Col>
@@ -172,6 +187,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
                     onChange={(value) => {
                       setBuildingID(value)
                       setRequest(null)
+                      setSelectedRoom(null)
                     }} />
                 </Form.Item>
               </Col>
@@ -199,6 +215,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
                     onChange={(value) => {
                       setStartCode(value)
                       setRequest(null)
+                      setSelectedRoom(null)
                     }} />
                 </Form.Item>
               </Col>
@@ -210,6 +227,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
                     onChange={(value) => {
                       setEndCode(value)
                       setRequest(null)
+                      setSelectedRoom(null)
                     }} />
                 </Form.Item>
               </Col>
@@ -236,15 +254,18 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
           {rooms.isSuccess && <>
             <Paragraph type="secondary">{allBuildings ? campusName : building?.building_name} · {date} · {startBlock?.start_time}–{endBlock?.end_time}</Paragraph>
             {rooms.data.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="这个时段没有空闲教室。" />
-              : allBuildings ? <BuildingGroups rooms={rooms.data} /> : <RoomGrid rooms={rooms.data} />}
+              : allBuildings ? <BuildingGroups rooms={rooms.data} onSelect={setSelectedRoom} />
+                : <RoomGrid rooms={rooms.data} onSelect={setSelectedRoom} />}
           </>}
         </Card>
       </section>}
+      <RoomDayDrawer snapshot={snapshot} date={request?.selection.date ?? ''} room={selectedRoom}
+        onClose={() => setSelectedRoom(null)} reload={reload} />
     </Flex>
   )
 }
 
-function BuildingGroups({ rooms }: { rooms: Room[] }) {
+function BuildingGroups({ rooms, onSelect }: { rooms: Room[]; onSelect: (room: Room) => void }) {
   const buildings = new Map<string, Room[]>()
   for (const room of rooms) {
     const group = buildings.get(room.building_id)
@@ -255,16 +276,66 @@ function BuildingGroups({ rooms }: { rooms: Room[] }) {
   return <Flex vertical gap="large">
     {Array.from(buildings, ([id, group]) => (
       <Card key={id} size="small" title={group[0].building_name} extra={<Text type="secondary">{group.length} 间</Text>}>
-        <RoomGrid rooms={group} />
+        <RoomGrid rooms={group} onSelect={onSelect} />
       </Card>
     ))}
   </Flex>
 }
 
-function RoomGrid({ rooms }: { rooms: Room[] }) {
+function RoomGrid({ rooms, onSelect }: { rooms: Room[]; onSelect: (room: Room) => void }) {
   return <Row gutter={[12, 12]} role="list">
-    {rooms.map((room) => <Col key={room.upstream_room_id} xs={12} md={8} lg={6} role="listitem">
-      <Card size="small" className="room-card"><Text strong>{room.room_name}</Text></Card>
+    {rooms.map((room) => <Col key={`${room.building_id}-${room.upstream_room_id}`} xs={12} md={8} lg={6} role="listitem">
+      <button type="button" className="room-button" aria-label={`查看 ${room.room_name} 全天状态`}
+        onClick={() => onSelect(room)}>
+        <Card size="small" hoverable className="room-card"><Text strong>{room.room_name}</Text></Card>
+      </button>
     </Col>)}
   </Row>
+}
+
+function RoomDayDrawer({ snapshot, date, room, onClose, reload }: {
+  snapshot: string
+  date: string
+  room: Room | null
+  onClose: () => void
+  reload: () => void
+}) {
+  const day = useQuery({
+    queryKey: ['room-day', snapshot, date, room?.building_id, room?.upstream_room_id],
+    enabled: room !== null,
+    queryFn: ({ signal }) => readRoomDay({
+      snapshot_id: snapshot,
+      date,
+      building_id: room!.building_id,
+      upstream_room_id: room!.upstream_room_id,
+    }, signal),
+  })
+
+  return <Drawer open={room !== null} onClose={onClose} title="教室全天状态" size="min(420px, 100vw)">
+    {room && <Flex vertical gap="middle">
+      <Flex vertical gap={4}>
+        <Text strong className="drawer-room-name">{room.room_name}</Text>
+        <Text>{room.building_name} · {room.campus_name}</Text>
+        <Text type="secondary"><time dateTime={date}>{date}</time></Text>
+      </Flex>
+      {day.isPending && <Flex align="center" gap="small" role="status"><Spin size="small" /> <Text>正在读取全天状态…</Text></Flex>}
+      {day.isError && <ErrorNotice error={day.error} onRetry={() => void day.refetch()} reload={reload} />}
+      {day.isSuccess && (day.data.blocks.length === 0
+        ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当日没有大节。" />
+        : <ul className="day-blocks">
+          {day.data.blocks.map((block) => {
+            const state = dayState(block.state)
+            return <li key={block.code} className="day-block">
+              <Flex justify="space-between" align="center" gap="small" wrap>
+                <Flex align="baseline" gap="small" wrap>
+                  <Text strong>{blockLabel(block.code, block.sections)}</Text>
+                  <Text type="secondary">{block.start_time}–{block.end_time}</Text>
+                </Flex>
+                <Tag color={state.color}>{state.label}</Tag>
+              </Flex>
+            </li>
+          })}
+        </ul>)}
+    </Flex>}
+  </Drawer>
 }
