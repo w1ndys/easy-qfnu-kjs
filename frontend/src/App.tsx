@@ -88,7 +88,6 @@ function Snapshot({ id, reload }: { id: string; reload: () => void }) {
 
 function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; catalog: Catalog; reload: () => void }) {
   const fieldId = useId()
-  const dateHintId = `${fieldId}-date-hint`
   const [dateMode, setDateMode] = useState<DateMode>('today')
   const [date, setDate] = useState(shanghaiToday)
   const [campus, setCampus] = useState('')
@@ -152,13 +151,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
 
   return (
     <div className="content-stack">
-      <section className="panel" aria-labelledby="filter-title">
-        <div className="panel-heading">
-          <Title level={2} id="filter-title" className="panel-title">查询条件</Title>
-          <Text id={dateHintId} type="secondary" className="coverage-hint">
-            数据覆盖 <time>{catalog.coverage_start}</time> 至 <time>{catalog.coverage_end}</time>
-          </Text>
-        </div>
+      <section className="panel" aria-label="查询条件">
         <Form layout="vertical" onFinish={submit} colon={false} className="query-form">
           <div className="filters-grid">
             <Form.Item label="校区" htmlFor={`${fieldId}-campus`}>
@@ -189,10 +182,10 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
             </Form.Item>
             <Form.Item className="date-field" label={dateMode === 'custom' ? '日期' : `日期 ${date}`} required>
               <div className="date-control">
-                <Segmented<DateMode> block aria-label="日期" aria-describedby={dateHintId}
+                <Segmented<DateMode> block aria-label="日期"
                   styles={{ label: { paddingInline: 4 } }}
                   options={[...dateModes]} value={dateMode} onChange={changeDateMode} />
-                {dateMode === 'custom' && <DatePicker className="full-width" aria-label="自定义日期" aria-required aria-describedby={dateHintId}
+                {dateMode === 'custom' && <DatePicker className="full-width" aria-label="自定义日期" aria-required
                   placeholder="请选择日期" format={dateFormat} inputReadOnly showToday={false}
                   value={date ? dayjs(date) : null}
                   defaultPickerValue={dayjs(date || catalog.coverage_start)}
