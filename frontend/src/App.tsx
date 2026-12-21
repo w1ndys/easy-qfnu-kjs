@@ -179,7 +179,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
             </Form.Item>
             <Form.Item label="教学楼" htmlFor={`${fieldId}-building`} required={!campus}>
               <Select id={`${fieldId}-building`} aria-required={!campus} allowClear value={buildingID}
-                placeholder={campus ? '留空查询全部教学楼' : '请选择教学楼'}
+                placeholder={campus ? '全部教学楼' : '请选择教学楼'}
                 options={buildings.map((item) => ({
                   value: item.building_id,
                   label: campus ? item.building_name : `${item.building_name} · ${item.campus_name}`,
@@ -190,7 +190,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
                   setSelectedRoom(null)
                 }} />
             </Form.Item>
-            <Form.Item label={dateMode === 'custom' ? '日期' : `日期 ${date}`} required>
+            <Form.Item className="date-field" label={dateMode === 'custom' ? '日期' : `日期 ${date}`} required>
               <div className="date-control">
                 <Segmented<DateMode> block aria-label="日期" aria-describedby={dateHintId}
                   styles={{ label: { paddingInline: 4 } }}
@@ -205,7 +205,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
             </Form.Item>
             <Form.Item label="起始大节" htmlFor={`${fieldId}-start-block`}>
               <Select id={`${fieldId}-start-block`} allowClear value={startCode} disabled={blocks.length === 0}
-                placeholder="留空取当天第一大节" options={blockOptions}
+                placeholder="默认第一大节" options={blockOptions}
                 onChange={(value) => {
                   setStartCode(value)
                   setRequest(null)
@@ -215,7 +215,7 @@ function AvailabilityForm({ snapshot, catalog, reload }: { snapshot: string; cat
             <Form.Item label="终止大节" htmlFor={`${fieldId}-end-block`}
               validateStatus={reversed ? 'error' : undefined} help={reversed ? '起始大节不能晚于终止大节' : undefined}>
               <Select id={`${fieldId}-end-block`} allowClear value={endCode} disabled={blocks.length === 0}
-                aria-invalid={reversed} placeholder="留空取当天最后一大节" options={blockOptions}
+                aria-invalid={reversed} placeholder="默认最后大节" options={blockOptions}
                 onChange={(value) => {
                   setEndCode(value)
                   setRequest(null)
