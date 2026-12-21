@@ -46,6 +46,25 @@ export interface RoomDay {
   blocks: DayBlock[]
 }
 
+export interface DetailRecord {
+  course?: string
+  raw_weeks?: string
+  time_flag?: string
+}
+
+export interface RoomDetails {
+  building_id: string
+  campus_name: string
+  building_name: string
+  upstream_room_id: string
+  room_name: string
+  date: string
+  block: string
+  state: string
+  detail_status: string
+  records: DetailRecord[]
+}
+
 export type Selection = {
   snapshot_id: string
   date: string
@@ -58,6 +77,10 @@ export interface DaySelection {
   date: string
   building_id: string
   upstream_room_id: string
+}
+
+export interface DetailSelection extends DaySelection {
+  block: string
 }
 
 export class APIError extends Error {
@@ -95,5 +118,10 @@ export async function readRooms(selection: Selection, signal: AbortSignal) {
 
 export async function readRoomDay(selection: DaySelection, signal: AbortSignal) {
   const response = await get<RoomDay>(`rooms/day?${new URLSearchParams({ ...selection })}`, signal)
+  return response.data
+}
+
+export async function readRoomDetails(selection: DetailSelection, signal: AbortSignal) {
+  const response = await get<RoomDetails>(`rooms/details?${new URLSearchParams({ ...selection })}`, signal)
   return response.data
 }

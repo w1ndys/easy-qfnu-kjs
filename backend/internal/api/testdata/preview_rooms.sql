@@ -46,7 +46,7 @@ WHERE snapshot_id = '74980120-5200-4000-8000-000000000001';
 -- The last two rooms exercise unknown and missing observations.
 WITH cells AS (
     SELECT r.snapshot_id, r.campus_id, r.building_id, r.upstream_id,
-           j.id AS matrix_id, s.coverage_start + day_offset AS date, b.weekday, b.code,
+           r.name AS room_name, j.id AS matrix_id, s.coverage_start + day_offset AS date, b.weekday, b.code,
            CASE
                WHEN r.upstream_id = 'R11' AND b.code = '030405' THEN '?'
                WHEN r.upstream_id = 'R10' THEN 'Ｊ'
@@ -66,7 +66,50 @@ WITH cells AS (
 INSERT INTO observations (snapshot_id, campus_id, building_id, room_id, matrix_id, date, weekday, block_code, raw, state, detail_state)
 SELECT snapshot_id, campus_id, building_id, upstream_id, matrix_id, date, weekday, code, raw,
        CASE raw WHEN '◆' THEN 'teaching' WHEN 'Ｊ' THEN 'borrowed' WHEN '?' THEN 'unknown' ELSE 'free' END,
-       CASE WHEN raw = '' THEN 'not_applicable' ELSE 'empty' END
+       CASE
+           WHEN raw = '' THEN 'not_applicable'
+           WHEN room_name = '106' AND code = '101112' THEN 'unavailable'
+           WHEN room_name = '108' AND code = '0809' THEN 'empty'
+           ELSE 'ready'
+       END
 FROM cells;
+
+INSERT INTO cell_details (observation_id, ordinal, fields)
+SELECT o.id, 0,
+       jsonb_build_object(
+           '教室状态', CASE o.state WHEN 'borrowed' THEN '借用' ELSE '正常上课' END,
+           '教室', r.building_name || r.name,
+           '时间', '合成时间',
+           '节次', b.code,
+           '周次', '1-16',
+           '时间标志', '单双周',
+           '备注', '合成备注',
+           '申请人', '合成申请人',
+           '课程', '合成课程 ' || r.name || ' ' || b.code,
+           '任课教师', '合成教师'
+       )
+FROM observations o
+JOIN snapshot_rooms r ON r.snapshot_id = o.snapshot_id AND r.campus_id = o.campus_id
+    AND r.building_id = o.building_id AND r.upstream_id = o.room_id
+JOIN snapshot_blocks b ON b.snapshot_id = o.snapshot_id AND b.weekday = o.weekday AND b.code = o.block_code
+WHERE o.snapshot_id = '74980120-5200-4000-8000-000000000001' AND o.detail_state = 'ready';
+
+INSERT INTO cell_details (observation_id, ordinal, fields)
+SELECT o.id, 1,
+       jsonb_build_object(
+           '教室状态', '正常上课',
+           '教室', r.building_name || r.name,
+           '周次', '1-5,7-16',
+           '时间标志', '双周',
+           '课程', '合成课程（双周） ' || r.name || ' ' || b.code,
+           '申请人', '合成申请人B',
+           '任课教师', '合成教师B'
+       )
+FROM observations o
+JOIN snapshot_rooms r ON r.snapshot_id = o.snapshot_id AND r.campus_id = o.campus_id
+    AND r.building_id = o.building_id AND r.upstream_id = o.room_id
+JOIN snapshot_blocks b ON b.snapshot_id = o.snapshot_id AND b.weekday = o.weekday AND b.code = o.block_code
+WHERE o.snapshot_id = '74980120-5200-4000-8000-000000000001'
+  AND o.detail_state = 'ready' AND r.name = '106' AND b.code = '0607';
 
 INSERT INTO active_snapshot (snapshot_id) VALUES ('74980120-5200-4000-8000-000000000001');

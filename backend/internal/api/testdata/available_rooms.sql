@@ -43,15 +43,26 @@ SELECT j.snapshot_id, j.campus_id, j.building_id, o.room_id, j.id, DATE '2026-12
        o.block_code, o.raw, o.state, o.detail_state
 FROM (VALUES
     ('A', 'B1', 'R1', '0102', '', 'free', 'not_applicable'),
-    ('A', 'B1', 'R2', '0102', '◆', 'teaching', 'empty'),
+    ('A', 'B1', 'R2', '0102', '◆', 'teaching', 'unavailable'),
     ('A', 'B1', 'R3', '0102', '?', 'unknown', 'empty'),
-    ('A', 'B1', 'R1', '0304', '◆', 'teaching', 'empty'),
+    ('A', 'B1', 'R1', '0304', '◆', 'teaching', 'ready'),
     ('A', 'B2', 'R1', '0102', '', 'free', 'not_applicable'),
     ('A', 'B2', 'R1', '0304', '◆', 'teaching', 'empty'),
     ('B', 'B1', 'R1', '0102', '', 'free', 'not_applicable')
 ) AS o(campus_id, building_id, room_id, block_code, raw, state, detail_state)
 JOIN matrix_jobs j ON j.snapshot_id = '74980120-5200-4000-8000-000000000001'
     AND j.campus_id = o.campus_id AND j.building_id = o.building_id AND j.week = 1;
+
+INSERT INTO cell_details (observation_id, ordinal, fields)
+SELECT o.id, d.ordinal, d.fields::jsonb
+FROM observations o
+JOIN (VALUES
+    ('A', 'B1', 'R1', '0304', 0, '{"教室状态":"正常上课","教室":"测试教学楼101","时间":"合成时间A","节次":"0304","周次":"1-5,7-16","时间标志":"单双周","备注":"合成备注A","申请人":"合成申请人A","课程":"合成课程A","任课教师":"合成教师A"}'),
+    ('A', 'B1', 'R1', '0304', 1, '{"教室状态":"正常上课","教室":"测试教学楼101","时间":"合成时间B","周次":"2-16","时间标志":"双周","备注":"合成备注B","申请人":"合成申请人B","课程":"合成课程B","任课教师":"合成教师B"}')
+) AS d(campus_id, building_id, room_id, block_code, ordinal, fields)
+ON o.snapshot_id = '74980120-5200-4000-8000-000000000001'
+    AND o.campus_id = d.campus_id AND o.building_id = d.building_id
+    AND o.room_id = d.room_id AND o.date = DATE '2026-12-07' AND o.block_code = d.block_code;
 
 -- Wednesday range: 102 is occupied, 103 is missing, and 104 is unknown in
 -- the middle block. Room 301 is occupied in the last block.

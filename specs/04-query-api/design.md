@@ -35,7 +35,7 @@
 | `GET /catalog` | 必填 snapshot_id、date | 来源校区/楼、该星期适用的 blocks（code、periods、start_time、end_time）、有效筛选项 |
 | `GET /rooms/available` | snapshot_id、date、至少一个重复 `block` 参数；可选 campus_id/building_id/q/page/page_size | 满足所有块空闲的来源房间记录及展示字段，稳定分页 |
 | `GET /rooms/day` | snapshot_id、date、building_id、upstream_room_id | 已实现最小契约，见[教室全天状态查询](room-day.md)。草案原 `room_id` 未对应数据库标识，改用结果中已有楼栋和上游房间编号组合定位，不新增本地房间编号；详情字段仍未实现 |
-| `GET /rooms/{room_id}/details` | snapshot_id、date、block | 对应格状态、detail_status 和 records；ready 有记录，empty/not_applicable 为空，unavailable 带通用说明、不带来源错误 |
+| `GET /rooms/details` | snapshot_id、date、building_id、upstream_room_id、block | 已实现最小契约，见[教室占用详情查询](room-details.md)。返回对应格状态、detail_status 和公开投影后的 records；ready 有记录，empty/not_applicable 为空，unavailable 不返回来源错误。草案中的单独 room_id 同全天接口一样改用楼栋与上游房间编号组合 |
 
 `block` 用响应中的原始块 code，例如 `block=0102&block=030405`。最多 12 个去重块；未知块报 422。q 最多 80 字符，按房名进行字面包含，不解释为 SQL 通配符或正则。page 从 1 开始，page_size 默认 20、最大 100；来源筛选互相校验，楼必须属于选中校区目录。
 
