@@ -69,6 +69,10 @@ func RegisterQueryRoutes(mux *http.ServeMux, s *store.Store) {
 	mux.HandleFunc("GET /api/v1/rooms/day", func(w http.ResponseWriter, r *http.Request) {
 		writeRoomDay(w, r, s)
 	})
+
+	mux.HandleFunc("GET /api/v1/rooms/details", func(w http.ResponseWriter, r *http.Request) {
+		writeRoomDetails(w, r, s)
+	})
 }
 
 func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {

@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, DatePicker, Drawer, Form, Segmented, Select, Spin, Typography } from 'antd'
 import dayjs from 'dayjs'
-import { useId, useState } from 'react'
-import { APIError, readCatalog, readContext, readRoomDay, readRooms, type Catalog, type Room, type Selection } from './api'
+import { useEffect, useId, useState } from 'react'
+import { APIError, readCatalog, readContext, readRoomDay, readRoomDetails, readRooms, type Catalog, type Room, type RoomDetails, type Selection } from './api'
 
 const { Text, Title } = Typography
 const dateFormat = 'YYYY-MM-DD'
@@ -287,6 +287,7 @@ function RoomDayDrawer({ snapshot, date, room, onClose, reload }: {
   onClose: () => void
   reload: () => void
 }) {
+  const [expandedCode, setExpandedCode] = useState<string | null>(null)
   const day = useQuery({
     queryKey: ['room-day', snapshot, date, room?.building_id, room?.upstream_room_id],
     enabled: room !== null,
@@ -297,6 +298,9 @@ function RoomDayDrawer({ snapshot, date, room, onClose, reload }: {
       upstream_room_id: room!.upstream_room_id,
     }, signal),
   })
+  useEffect(() => {
+    setExpandedCode(null)
+  }, [snapshot, date, room?.building_id, room?.upstream_room_id])
 
   return <Drawer open={room !== null} onClose={onClose} title="教室全天状态" size="min(420px, 100vw)"
     styles={{ body: { padding: 16 } }}>
@@ -313,15 +317,69 @@ function RoomDayDrawer({ snapshot, date, room, onClose, reload }: {
         : <ul className="day-blocks">
           {day.data.blocks.map((block) => {
             const state = dayState(block.state)
-            return <li key={block.code} className="day-block">
+            const expandable = state.kind === 'occupied'
+            const expanded = expandable && expandedCode === block.code
+            const row = <>
               <span className="day-block-main">
                 <span className="day-block-code">{blockLabel(block.code, block.sections)}</span>
                 <span className="day-block-time">{block.start_time}–{block.end_time}</span>
               </span>
-              <span className={`state-tag state-tag--${state.kind}`}>{state.label}</span>
+              <span className="day-block-end">
+                <span className={`state-tag state-tag--${state.kind}`}>{state.label}</span>
+                {expandable && <span className="day-block-chevron" aria-hidden="true" />}
+              </span>
+            </>
+            return <li key={block.code} className="day-block-item">
+              {expandable
+                ? <button type="button" className="day-block day-block--button" aria-expanded={expanded}
+                  onClick={() => setExpandedCode(expanded ? null : block.code)}>
+                  {row}
+                </button>
+                : <div className="day-block">{row}</div>}
+              {expanded && <BlockDetails snapshot={snapshot} date={date} room={room} blockCode={block.code} reload={reload} />}
             </li>
           })}
         </ul>)}
     </div>}
   </Drawer>
+}
+
+function BlockDetails({ snapshot, date, room, blockCode, reload }: {
+  snapshot: string
+  date: string
+  room: Room
+  blockCode: string
+  reload: () => void
+}) {
+  const details = useQuery({
+    queryKey: ['room-details', snapshot, date, room.building_id, room.upstream_room_id, blockCode],
+    queryFn: ({ signal }) => readRoomDetails({
+      snapshot_id: snapshot,
+      date,
+      building_id: room.building_id,
+      upstream_room_id: room.upstream_room_id,
+      block: blockCode,
+    }, signal),
+  })
+
+  return <div className="detail-panel" aria-live="polite">
+    {details.isPending && <div className="state-inline" role="status"><Spin size="small" /> <Text>正在读取占用详情…</Text></div>}
+    {details.isError && <ErrorNotice error={details.error} onRetry={() => void details.refetch()} reload={reload} />}
+    {details.isSuccess && <DetailContent details={details.data} />}
+  </div>
+}
+
+function DetailContent({ details }: { details: RoomDetails }) {
+  const records = details.records.filter((record) => record.course || record.raw_weeks || record.time_flag)
+  if (details.detail_status === 'unavailable') return <div className="detail-message">详情采集失败</div>
+  if (details.detail_status !== 'ready' || records.length === 0) {
+    return <div className="detail-message">上游未返回说明</div>
+  }
+  return <div className="detail-records">
+    {records.map((record, index) => <dl key={index} className="detail-record">
+      {record.course && <div className="detail-field"><dt>课程</dt><dd>{record.course}</dd></div>}
+      {record.raw_weeks && <div className="detail-field"><dt>周次</dt><dd>{record.raw_weeks}</dd></div>}
+      {record.time_flag && <div className="detail-field"><dt>时间标志</dt><dd>{record.time_flag}</dd></div>}
+    </dl>)}
+  </div>
 }
