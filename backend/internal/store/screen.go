@@ -17,10 +17,10 @@ type ScreenQuery struct {
 }
 
 type ScreenBlock struct {
-	Code      string
-	Sections  []int
-	StartTime string
-	EndTime   string
+	Code      string `json:"code"`
+	Sections  []int  `json:"sections"`
+	StartTime string `json:"start_time"`
+	EndTime   string `json:"end_time"`
 }
 
 type ScreenTotals struct {
@@ -32,6 +32,33 @@ type ScreenTotals struct {
 	Unknown            int64 `json:"unknown"`
 	Missing            int64 `json:"missing"`
 	DetailsUnavailable int64 `json:"details_unavailable"`
+}
+
+type ScreenBuilding struct {
+	SourceBuildingID   string `json:"-" db:"source_building_id"`
+	CampusID           string `json:"campus_id" db:"campus_id"`
+	CampusName         string `json:"campus_name" db:"campus_name"`
+	BuildingName       string `json:"building_name" db:"building_name"`
+	RoomsInScope       int64  `json:"rooms_in_scope" db:"rooms_in_scope"`
+	Free               int64  `json:"free" db:"free"`
+	Occupied           int64  `json:"occupied" db:"occupied"`
+	Composite          int64  `json:"composite" db:"composite"`
+	Unknown            int64  `json:"unknown" db:"unknown"`
+	Missing            int64  `json:"missing" db:"missing"`
+	DetailsUnavailable int64  `json:"details_unavailable" db:"details_unavailable"`
+}
+
+type ScreenHeatmapCell struct {
+	Date          string      `json:"date"`
+	Weekday       int         `json:"weekday"`
+	Block         ScreenBlock `json:"block"`
+	RoomsInScope  int64       `json:"rooms_in_scope"`
+	Free          int64       `json:"free"`
+	Occupied      int64       `json:"occupied"`
+	Composite     int64       `json:"composite"`
+	Unknown       int64       `json:"unknown"`
+	Missing       int64       `json:"missing"`
+	OccupancyRate *float64    `json:"occupancy_rate"`
 }
 
 type ScreenSummary struct {
@@ -46,6 +73,8 @@ type ScreenSummary struct {
 	CampusID        string
 	CampusName      string
 	Totals          ScreenTotals
+	Buildings       []ScreenBuilding
+	Heatmap         []ScreenHeatmapCell
 }
 
 func (s *Store) ReadScreenSummary(ctx context.Context, q ScreenQuery) (ScreenSummary, error) {
@@ -167,6 +196,15 @@ func (s *Store) ReadScreenSummary(ctx context.Context, q ScreenQuery) (ScreenSum
 	if err != nil {
 		return summary, err
 	}
+
+	summary.Buildings, err = readScreenBuildings(ctx, tx, q, date, weekday)
+	if err != nil {
+		return summary, err
+	}
+	summary.Heatmap, err = readScreenHeatmap(ctx, tx, q, coverageStart, coverageEnd)
+	if err != nil {
+		return summary, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return summary, err
 	}
@@ -180,4 +218,136 @@ func (s *Store) ReadScreenSummary(ctx context.Context, q ScreenQuery) (ScreenSum
 	summary.CoverageStart = coverageStart.Time.Format(time.DateOnly)
 	summary.CoverageEnd = coverageEnd.Time.Format(time.DateOnly)
 	return summary, nil
+}
+
+func readScreenBuildings(ctx context.Context, tx pgx.Tx, q ScreenQuery, date pgtype.Date, weekday int16) ([]ScreenBuilding, error) {
+	rows, err := tx.Query(ctx, `
+		WITH scoped_observations AS (
+			SELECT campus_id, building_id, room_id, state, detail_state
+			FROM observations
+			WHERE snapshot_id = $1
+			  AND date = $2
+			  AND weekday = $3
+			  AND block_code = $4
+			  AND ($5 = '' OR campus_id = $5)
+		),
+		building_counts AS (
+			SELECT r.building_id AS source_building_id,
+			       r.campus_id,
+			       r.campus_name,
+			       r.building_name,
+			       count(*) AS rooms_in_scope,
+			       count(*) FILTER (WHERE o.state = 'free') AS free,
+			       count(*) FILTER (WHERE o.state IN (
+			           'teaching', 'borrowed', 'locked', 'exam',
+			           'fixed_change', 'temporary_change', 'cross_mode'
+			       )) AS occupied,
+			       count(*) FILTER (WHERE o.state = 'compound') AS composite,
+			       count(*) FILTER (WHERE o.state = 'unknown') AS unknown,
+			       count(*) FILTER (WHERE o.room_id IS NULL) AS missing,
+			       count(*) FILTER (WHERE o.detail_state = 'unavailable') AS details_unavailable
+			FROM snapshot_rooms r
+			LEFT JOIN scoped_observations o
+			       ON o.campus_id = r.campus_id
+			      AND o.building_id = r.building_id
+			      AND o.room_id = r.upstream_id
+			WHERE r.snapshot_id = $1 AND ($5 = '' OR r.campus_id = $5)
+			GROUP BY r.campus_id, r.building_id, r.campus_name, r.building_name
+		)
+		SELECT source_building_id, campus_id, campus_name, building_name,
+		       rooms_in_scope, free, occupied, composite, unknown, missing, details_unavailable
+		FROM building_counts
+		ORDER BY free DESC, campus_id, source_building_id`,
+		q.SnapshotID, date, weekday, q.Block, q.CampusID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByName[ScreenBuilding])
+}
+
+func readScreenHeatmap(ctx context.Context, tx pgx.Tx, q ScreenQuery, coverageStart, coverageEnd pgtype.Date) ([]ScreenHeatmapCell, error) {
+	rows, err := tx.Query(ctx, `
+		WITH bounds AS (
+			SELECT GREATEST(date_trunc('week', $2::date)::date, $3::date) AS first_day,
+			       LEAST(date_trunc('week', $2::date)::date + 6, $4::date) AS last_day
+		),
+		days AS (
+			SELECT generate_series(first_day, last_day, interval '1 day')::date AS date
+			FROM bounds
+		),
+		scope AS (
+			SELECT count(*) AS rooms
+			FROM snapshot_rooms
+			WHERE snapshot_id = $1 AND ($5 = '' OR campus_id = $5)
+		),
+		observed AS (
+			SELECT date,
+			       block_code,
+			       count(*) AS observed,
+			       count(*) FILTER (WHERE state = 'free') AS free,
+			       count(*) FILTER (WHERE state IN (
+			           'teaching', 'borrowed', 'locked', 'exam',
+			           'fixed_change', 'temporary_change', 'cross_mode'
+			       )) AS occupied,
+			       count(*) FILTER (WHERE state = 'compound') AS composite,
+			       count(*) FILTER (WHERE state = 'unknown') AS unknown
+			FROM observations
+			WHERE snapshot_id = $1
+			  AND date BETWEEN (SELECT first_day FROM bounds) AND (SELECT last_day FROM bounds)
+			  AND ($5 = '' OR campus_id = $5)
+			GROUP BY date, block_code
+		)
+		SELECT d.date,
+		       b.weekday,
+		       b.code,
+		       b.sections,
+		       b.start_time,
+		       b.end_time,
+		       scope.rooms,
+		       COALESCE(o.free, 0),
+		       COALESCE(o.occupied, 0),
+		       COALESCE(o.composite, 0),
+		       COALESCE(o.unknown, 0),
+		       GREATEST(scope.rooms - COALESCE(o.observed, 0), 0)
+		FROM days d
+		JOIN snapshot_blocks b
+		  ON b.snapshot_id = $1 AND b.weekday = EXTRACT(ISODOW FROM d.date)::smallint
+		CROSS JOIN scope
+		LEFT JOIN observed o ON o.date = d.date AND o.block_code = b.code
+		ORDER BY d.date, b.start_time, b.code`,
+		q.SnapshotID, q.Date, coverageStart, coverageEnd, q.CampusID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	cells := make([]ScreenHeatmapCell, 0)
+	for rows.Next() {
+		var cell ScreenHeatmapCell
+		var date pgtype.Date
+		if err := rows.Scan(
+			&date,
+			&cell.Weekday,
+			&cell.Block.Code,
+			&cell.Block.Sections,
+			&cell.Block.StartTime,
+			&cell.Block.EndTime,
+			&cell.RoomsInScope,
+			&cell.Free,
+			&cell.Occupied,
+			&cell.Composite,
+			&cell.Unknown,
+			&cell.Missing,
+		); err != nil {
+			return nil, err
+		}
+		cell.Date = date.Time.Format(time.DateOnly)
+		denominator := cell.Free + cell.Occupied + cell.Composite
+		if denominator > 0 {
+			rate := float64(cell.Occupied+cell.Composite) / float64(denominator)
+			cell.OccupancyRate = &rate
+		}
+		cells = append(cells, cell)
+	}
+	return cells, rows.Err()
 }

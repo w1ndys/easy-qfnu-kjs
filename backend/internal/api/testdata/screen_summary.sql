@@ -10,7 +10,7 @@ VALUES ('74980120-5200-4000-8000-000000000007', 'screen_fixture', 'partial', 'pu
 INSERT INTO snapshots (id, state, term, mode, first_monday, coverage_start, coverage_end,
                       published_at, details_complete)
 VALUES ('74980120-5200-4000-8000-000000000007', 'published', '2026-2027-1', 'fixture',
-        '2026-12-07', '2026-12-07', '2026-12-13', '2026-12-07T04:00:00Z', false);
+        '2026-12-07', '2026-12-07', '2026-12-10', '2026-12-07T04:00:00Z', false);
 
 INSERT INTO snapshot_rooms (snapshot_id, campus_id, building_id, upstream_id,
                             campus_name, building_name, name)
@@ -47,6 +47,19 @@ FROM (VALUES
     ('A', 'B1', 'R4', '?', 'unknown', 'empty'),
     ('A', 'B2', 'R1', 'Ｊ', 'borrowed', 'empty'),
     ('B', 'B1', 'R1', '', 'free', 'not_applicable')
+) AS o(campus_id, building_id, room_id, raw, state, detail_state)
+JOIN matrix_jobs j ON j.snapshot_id = '74980120-5200-4000-8000-000000000007'
+    AND j.campus_id = o.campus_id AND j.building_id = o.building_id AND j.week = 1;
+
+INSERT INTO observations (snapshot_id, campus_id, building_id, room_id, matrix_id,
+                          date, weekday, block_code, raw, state, detail_state)
+SELECT j.snapshot_id, j.campus_id, j.building_id, o.room_id, j.id,
+       DATE '2026-12-08', 2, '0102', o.raw, o.state, o.detail_state
+FROM (VALUES
+    ('A', 'B1', 'R1', '', 'free', 'not_applicable'),
+    ('A', 'B1', 'R2', '◆', 'teaching', 'empty'),
+    ('A', 'B1', 'R3', '◆Ｊ', 'compound', 'empty'),
+    ('B', 'B1', 'R1', '?', 'unknown', 'empty')
 ) AS o(campus_id, building_id, room_id, raw, state, detail_state)
 JOIN matrix_jobs j ON j.snapshot_id = '74980120-5200-4000-8000-000000000007'
     AND j.campus_id = o.campus_id AND j.building_id = o.building_id AND j.week = 1;
