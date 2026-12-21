@@ -272,10 +272,11 @@ func screenBaselineFor(t *testing.T, s *store.Store, date time.Time, block, camp
 }
 
 type screenPayload struct {
-	Selection screenSelectionResponse
-	Totals    store.ScreenTotals
-	Buildings []screenBuildingResponse
-	Heatmap   []store.ScreenHeatmapCell
+	Selection  screenSelectionResponse
+	Totals     store.ScreenTotals
+	Buildings  []screenBuildingResponse
+	Heatmap    []store.ScreenHeatmapCell
+	RunSummary *screenRunSummaryResponse
 }
 
 func readScreenSummary(t *testing.T, w *httptest.ResponseRecorder, wantStatus int) (screenPayload, map[string]any) {
@@ -286,10 +287,11 @@ func readScreenSummary(t *testing.T, w *httptest.ResponseRecorder, wantStatus in
 	}
 	var decoded struct {
 		Data struct {
-			Selection screenSelectionResponse   `json:"selection"`
-			Totals    store.ScreenTotals        `json:"totals"`
-			Buildings []screenBuildingResponse  `json:"buildings"`
-			Heatmap   []store.ScreenHeatmapCell `json:"heatmap"`
+			Selection  screenSelectionResponse   `json:"selection"`
+			Totals     store.ScreenTotals        `json:"totals"`
+			Buildings  []screenBuildingResponse  `json:"buildings"`
+			Heatmap    []store.ScreenHeatmapCell `json:"heatmap"`
+			RunSummary *screenRunSummaryResponse `json:"run_summary"`
 		} `json:"data"`
 	}
 	raw, err := json.Marshal(body)
@@ -301,8 +303,8 @@ func readScreenSummary(t *testing.T, w *httptest.ResponseRecorder, wantStatus in
 	}
 	data, _ := body["data"].(map[string]any)
 	return screenPayload{
-		Selection: decoded.Data.Selection, Totals: decoded.Data.Totals,
-		Buildings: decoded.Data.Buildings, Heatmap: decoded.Data.Heatmap,
+		Selection: decoded.Data.Selection, Totals: decoded.Data.Totals, Buildings: decoded.Data.Buildings,
+		Heatmap: decoded.Data.Heatmap, RunSummary: decoded.Data.RunSummary,
 	}, data
 }
 
@@ -372,7 +374,7 @@ func TestScreenSummaryPostgres(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := adminRequest(t, mux, http.MethodGet, tc.path, "", nil, nil)
 			payload, data := readScreenSummary(t, w, http.StatusOK)
-			if len(data) != 4 || !reflect.DeepEqual(payload.Selection, screenSelectionResponse{
+			if len(data) != 5 || !reflect.DeepEqual(payload.Selection, screenSelectionResponse{
 				SnapshotID: screenFixtureID, Term: "2026-2027-1", SyncedAt: "2026-12-07T04:00:00Z",
 				CoverageStart: "2026-12-07", CoverageEnd: "2026-12-10", DetailsComplete: false,
 				Date: "2026-12-07", Weekday: 1,
@@ -383,6 +385,26 @@ func TestScreenSummaryPostgres(t *testing.T) {
 			}
 			if meta := w.Result().Header.Get("Content-Type"); meta != "application/json" {
 				t.Fatalf("content type = %q", meta)
+			}
+			expectedRun := &screenRunSummaryResponse{
+				RunID: "74980120-5200-4000-8000-000000000008", State: "running", Phase: "details",
+				MatricesTotal: 8, MatricesDone: 8, DetailsTotal: 100, DetailsDone: 42,
+				StartedAt: "2026-12-07T05:00:00Z", UpdatedAt: "2026-12-07T05:05:00Z",
+			}
+			if !reflect.DeepEqual(payload.RunSummary, expectedRun) {
+				t.Fatalf("run summary = %+v, want %+v", payload.RunSummary, expectedRun)
+			}
+			runJSON, _ := json.Marshal(payload.RunSummary)
+			for _, forbidden := range []string{"trigger", "scope", "error_code", "details_failed", "2026-2027-2"} {
+				if strings.Contains(string(runJSON), forbidden) {
+					t.Fatalf("run summary exposed %q: %s", forbidden, runJSON)
+				}
+			}
+			responseJSON, _ := json.Marshal(data)
+			for _, forbidden := range []string{"upstream:private", "历史楼栋", "另一栋楼"} {
+				if strings.Contains(string(responseJSON), forbidden) {
+					t.Fatalf("screen response exposed %q", forbidden)
+				}
 			}
 			baseline := screenBaselineFor(t, s, monday, "0102", tc.campusID)
 			if payload.Totals != baseline.totals {
@@ -435,5 +457,20 @@ func TestScreenSummaryPostgres(t *testing.T) {
 		adminRequest(t, mux, http.MethodGet, missingURL, "", nil, nil), http.StatusOK)
 	if missingPayload.Totals != (store.ScreenTotals{SnapshotRooms: 8, RoomsInScope: 8, Missing: 8}) {
 		t.Fatalf("empty block totals = %+v", missingPayload.Totals)
+	}
+
+	if _, err := s.Pool.Exec(t.Context(), `
+		UPDATE sync_runs
+		SET state='failed', details_done=43, updated_at='2026-12-07T05:06:00Z'
+		WHERE id='74980120-5200-4000-8000-000000000008'`); err != nil {
+		t.Fatal(err)
+	}
+	terminalPayload, _ := readScreenSummary(t,
+		adminRequest(t, mux, http.MethodGet, screenURL, "", nil, nil), http.StatusOK)
+	if terminalPayload.Selection.SnapshotID != screenFixtureID ||
+		terminalPayload.RunSummary == nil || terminalPayload.RunSummary.State != "failed" ||
+		terminalPayload.RunSummary.DetailsDone != 43 ||
+		terminalPayload.RunSummary.UpdatedAt != "2026-12-07T05:06:00Z" {
+		t.Fatalf("terminal run summary = %+v", terminalPayload)
 	}
 }

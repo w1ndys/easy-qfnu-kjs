@@ -1,11 +1,21 @@
 -- Synthetic published snapshot for the screen summary contract.
 DELETE FROM active_snapshot WHERE snapshot_id = '74980120-5200-4000-8000-000000000007';
 DELETE FROM snapshots WHERE id = '74980120-5200-4000-8000-000000000007';
-DELETE FROM sync_runs WHERE id = '74980120-5200-4000-8000-000000000007';
+DELETE FROM sync_runs WHERE id IN (
+    '74980120-5200-4000-8000-000000000007',
+    '74980120-5200-4000-8000-000000000008'
+);
 
-INSERT INTO sync_runs (id, trigger, state, phase, scope, term, finished_at)
-VALUES ('74980120-5200-4000-8000-000000000007', 'screen_fixture', 'partial', 'published', '{}', '2026-2027-1',
-        '2026-12-07T04:00:00Z');
+INSERT INTO sync_runs (id, trigger, state, phase, scope, term, started_at, finished_at, updated_at, error_code)
+VALUES ('74980120-5200-4000-8000-000000000007', 'screen_fixture', 'partial', 'published',
+        '{"buildings":["历史楼栋"],"allow_partial":true}', '2026-2027-1',
+        '2026-12-07T03:50:00Z', '2026-12-07T04:00:00Z', '2026-12-07T04:00:00Z', 'upstream:private-old-run');
+
+INSERT INTO sync_runs (id, trigger, state, phase, scope, term, started_at, updated_at,
+                       matrices_total, matrices_done, details_total, details_done, details_failed, error_code)
+VALUES ('74980120-5200-4000-8000-000000000008', 'cron', 'running', 'details',
+        '{"buildings":["另一栋楼"],"allow_partial":false}', '2026-2027-2',
+        '2026-12-07T05:00:00Z', '2026-12-07T05:05:00Z', 8, 8, 100, 42, 3, 'upstream:private-detail');
 
 INSERT INTO snapshots (id, state, term, mode, first_monday, coverage_start, coverage_end,
                       published_at, details_complete)

@@ -155,7 +155,7 @@ func (l *Lease) Start(ctx context.Context, trigger string, scope any) (string, e
 		return "", e
 	}
 	defer tx.Rollback(context.Background())
-	if _, e = tx.Exec(ctx, "UPDATE sync_runs SET state='interrupted',finished_at=now(),error_code='process_interrupted' WHERE state='running'"); e != nil {
+	if _, e = tx.Exec(ctx, "UPDATE sync_runs SET state='interrupted',finished_at=now(),updated_at=now(),error_code='process_interrupted' WHERE state='running'"); e != nil {
 		return "", e
 	}
 	var id string
@@ -174,13 +174,13 @@ func (s *Store) InitSnapshot(ctx context.Context, id string, t upstream.Term, c 
 	if _, e = tx.Exec(ctx, `INSERT INTO snapshots(id,term,mode,first_monday,coverage_start,coverage_end) VALUES($1,$2,$3,$4,$5,$6)`, id, t.ID, t.Mode, c.FirstMonday, c.Start(), c.End()); e != nil {
 		return e
 	}
-	if _, e = tx.Exec(ctx, "UPDATE sync_runs SET term=$2,calendar=$3,matrices_total=$4,phase='matrices' WHERE id=$1", id, t.ID, c, total); e != nil {
+	if _, e = tx.Exec(ctx, "UPDATE sync_runs SET term=$2,calendar=$3,matrices_total=$4,phase='matrices',updated_at=now() WHERE id=$1", id, t.ID, c, total); e != nil {
 		return e
 	}
 	return tx.Commit(ctx)
 }
 func (s *Store) Phase(ctx context.Context, id, phase string) error {
-	_, e := s.Pool.Exec(ctx, "UPDATE sync_runs SET phase=$2 WHERE id=$1 AND state='running'", id, phase)
+	_, e := s.Pool.Exec(ctx, "UPDATE sync_runs SET phase=$2,updated_at=now() WHERE id=$1 AND state='running'", id, phase)
 	return e
 }
 func (s *Store) SaveMatrix(ctx context.Context, id string, c upstream.Calendar, campus, building upstream.Option, m upstream.Matrix) error {
@@ -226,7 +226,7 @@ func (s *Store) SaveMatrix(ctx context.Context, id string, c upstream.Calendar, 
 	if e != nil {
 		return e
 	}
-	if _, e = tx.Exec(ctx, `UPDATE sync_runs SET matrices_done=matrices_done+1,details_total=details_total+$2 WHERE id=$1`, id, details); e != nil {
+	if _, e = tx.Exec(ctx, `UPDATE sync_runs SET matrices_done=matrices_done+1,details_total=details_total+$2,updated_at=now() WHERE id=$1`, id, details); e != nil {
 		return e
 	}
 	return tx.Commit(ctx)
@@ -291,7 +291,7 @@ func (s *Store) SaveDetails(ctx context.Context, id string, t DetailTask, record
 			return e
 		}
 	}
-	if _, e = tx.Exec(ctx, "UPDATE sync_runs SET details_done=details_done+1,details_failed=details_failed+$2 WHERE id=$1", id, failed); e != nil {
+	if _, e = tx.Exec(ctx, "UPDATE sync_runs SET details_done=details_done+1,details_failed=details_failed+$2,updated_at=now() WHERE id=$1", id, failed); e != nil {
 		return e
 	}
 	return tx.Commit(ctx)
@@ -346,7 +346,7 @@ func (l *Lease) Publish(ctx context.Context, id string, today time.Time, allowPa
 	if failed > 0 {
 		result = "partial"
 	}
-	if _, e = tx.Exec(ctx, "UPDATE sync_runs SET state=$2,phase='published',finished_at=now(),stats=$3 WHERE id=$1", id, result, stats); e != nil {
+	if _, e = tx.Exec(ctx, "UPDATE sync_runs SET state=$2,phase='published',finished_at=now(),updated_at=now(),stats=$3 WHERE id=$1", id, result, stats); e != nil {
 		return e
 	}
 	if e = ctx.Err(); e != nil {
@@ -366,7 +366,7 @@ func (l *Lease) Publish(ctx context.Context, id string, today time.Time, allowPa
 	return e
 }
 func (s *Store) Finish(ctx context.Context, id, state, code string, stats upstream.Stats) error {
-	_, e := s.Pool.Exec(ctx, `UPDATE sync_runs SET state=CASE WHEN cancel_requested THEN 'cancelled' ELSE $2 END,error_code=$3,finished_at=now(),stats=$4 WHERE id=$1 AND state='running'`, id, state, code, stats)
+	_, e := s.Pool.Exec(ctx, `UPDATE sync_runs SET state=CASE WHEN cancel_requested THEN 'cancelled' ELSE $2 END,error_code=$3,finished_at=now(),updated_at=now(),stats=$4 WHERE id=$1 AND state='running'`, id, state, code, stats)
 	return e
 }
 func (s *Store) Cancel(ctx context.Context, id string) error {
@@ -383,7 +383,7 @@ func (s *Store) Cancel(ctx context.Context, id string) error {
 	if state != "running" {
 		return ErrFinished
 	}
-	if _, e = tx.Exec(ctx, "UPDATE sync_runs SET cancel_requested=true WHERE id=$1", id); e != nil {
+	if _, e = tx.Exec(ctx, "UPDATE sync_runs SET cancel_requested=true,updated_at=now() WHERE id=$1", id); e != nil {
 		return e
 	}
 	return tx.Commit(ctx)
@@ -412,10 +412,10 @@ func (s *Store) Reconcile(ctx context.Context) error {
 		return e
 	}
 	defer lease.Close()
-	_, e = lease.conn.Exec(ctx, "UPDATE sync_runs SET state='interrupted',finished_at=now(),error_code='process_interrupted' WHERE state='running'")
+	_, e = lease.conn.Exec(ctx, "UPDATE sync_runs SET state='interrupted',finished_at=now(),updated_at=now(),error_code='process_interrupted' WHERE state='running'")
 	return e
 }
 func (s *Store) UpdateStats(ctx context.Context, id string, stats upstream.Stats) error {
-	_, e := s.Pool.Exec(ctx, "UPDATE sync_runs SET stats=$2 WHERE id=$1 AND state='running'", id, stats)
+	_, e := s.Pool.Exec(ctx, "UPDATE sync_runs SET stats=$2,updated_at=now() WHERE id=$1 AND state='running'", id, stats)
 	return e
 }
