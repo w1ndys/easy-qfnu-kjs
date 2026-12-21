@@ -33,7 +33,7 @@
 |---|---|---|
 | `GET /context` | 无 | `has_data`；有数据时返回 snapshot_id、term、first_week_monday、sample_week、total_weeks、coverage_start/end、synced_at、is_stale、details_complete、today、timezone；无数据时不返回伪造编号 |
 | `GET /catalog` | 必填 snapshot_id、date | 来源校区/楼、该星期适用的 blocks（code、periods、start_time、end_time）、有效筛选项 |
-| `GET /rooms/available` | snapshot_id、date、至少一个重复 `block` 参数；可选 campus_id/building_id/q/page/page_size | 已实现日期/节次范围、校区/楼筛选和[房名关键词 q](room-search.md)；分页 page/page_size 仍待后续 |
+| `GET /rooms/available` | snapshot_id、date、至少一个重复 `block` 参数；可选 campus_id/building_id/q/page/page_size | 已实现日期/节次范围、校区/楼筛选、[房名关键词 q](room-search.md)和[分页](room-pagination.md) |
 | `GET /rooms/day` | snapshot_id、date、building_id、upstream_room_id | 已实现最小契约，见[教室全天状态查询](room-day.md)。草案原 `room_id` 未对应数据库标识，改用结果中已有楼栋和上游房间编号组合定位，不新增本地房间编号；详情字段仍未实现 |
 | `GET /rooms/details` | snapshot_id、date、building_id、upstream_room_id、block | 已实现最小契约，见[教室占用详情查询](room-details.md)。返回对应格状态、detail_status 和公开投影后的 records；ready 有记录，empty/not_applicable 为空，unavailable 不返回来源错误。草案中的单独 room_id 同全天接口一样改用楼栋与上游房间编号组合 |
 

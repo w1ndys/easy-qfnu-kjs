@@ -4,12 +4,14 @@
 
 可选参数 `q` 支持按来源房名做字面包含过滤，见[空闲查询房名关键词](room-search.md)。
 
+可选参数 `page`、`page_size` 支持分页并返回总数，见[空闲教室分页](room-pagination.md)。
+
 ## 已实现的接口
 
 - `GET /api/v1/context` 返回 `data.has_data`，有当前快照时带 `meta.snapshot_id`。客户端用这个编号发起后续查询。
 - `GET /api/v1/catalog?snapshot_id=<编号>` 返回该快照的覆盖日期、教学楼和大节目录。字段与用法见[首个空教室查询页](../05-public-web/first-query.md#数据来源)。
 - `GET /api/v1/rooms/available` 必须各传一次 `snapshot_id`、`date`，并在 `building_id`（单栋楼）与 `campus_id`（该校区全部已同步教学楼）中二选一。两个参数都从目录取得。`date` 是北京时间日历日期（`YYYY-MM-DD`），可传 `start_block` 与 `end_block`，值是当天目录里的大节编码，例如 `0102`。两端都包含在查询内。起始留空取当天第一大节，终止留空取当天最后一大节，省略参数等同留空。原有 `block` 仍可查单个大节，使用时省略两个范围参数。`building_id` 是精确的楼身份，由来源校区编号和来源楼编号组成。调用方把它当作一个不透明字符串，格式为这两个字符串组成的 JSON 数组经无填充 Base64URL 编码。接口验收可直接使用样本编号。页面通过目录接口取得可选楼栋的编号。
-- 查询使用指定版本。已替换的快照在清理前仍可读取。日期必须落在该版本的覆盖范围。结果仅含选定地点内在所查每个大节都有 `free` 观测的教室，按楼编号和上游房间编号稳定排序。每条结果附带目录中的 `building_id`。占用、未知和缺行均不返回。成功数据为 `data.items` 数组，元素见下方示例。
+- 查询使用指定版本。已替换的快照在清理前仍可读取。日期必须落在该版本的覆盖范围。结果仅含选定地点内在所查每个大节都有 `free` 观测的教室，按楼编号和上游房间编号稳定排序。每条结果附带目录中的 `building_id`。占用、未知和缺行均不返回。成功数据包含 `data.items` 当前页数组以及 `data.page`、`data.page_size`、`data.total` 分页信息；`page` 默认 1，`page_size` 默认 20、最大 100。
 
 ## 本地验收
 
@@ -58,7 +60,7 @@ curl -i "$KJS_ROOMS&date=2026-12-06&block=0102"
 |---|---|
 | Context | `200`，`data.has_data=true`，`meta.snapshot_id` 为 `$KJS_SNAPSHOT` |
 | 12 月 7 日 `0102` | `200`，只有 `101`。`102` 占用、`103` 未知、`104` 缺观测，另一校区同编号楼的 `201` 也不会出现 |
-| 12 月 7 日 `0304` | `200`，`data.items=[]`，带 `meta.snapshot_id` |
+| 12 月 7 日 `0304` | `200`，`data.items=[]`、`data.total=0`，带 `meta.snapshot_id` |
 | 12 月 8 日 `0304` | `422`，`error.code=invalid_block`。该大节仅出现在样本的周一目录 |
 | 12 月 6 日 `0102` | `422`，`error.code=date_out_of_coverage` |
 
@@ -69,7 +71,10 @@ curl -i "$KJS_ROOMS&date=2026-12-06&block=0102"
   "data": {
     "items": [
       {"upstream_room_id":"R1","room_name":"101","building_id":"WyJBIiwiQjEiXQ","building_name":"测试教学楼","campus_name":"样本校区"}
-    ]
+    ],
+    "page": 1,
+    "page_size": 20,
+    "total": 1
   },
   "meta": {
     "snapshot_id":"74980120-5200-4000-8000-000000000001",

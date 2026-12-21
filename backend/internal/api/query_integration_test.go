@@ -38,6 +38,13 @@ func TestAvailableRoomsInvalidArguments(t *testing.T) {
 		availableRoomsURL + fixtureID + "&q=" + strings.Repeat("a", 81),
 		availableRoomsURL + fixtureID + "&q=%00",
 		availableRoomsURL + fixtureID + "&q=1&q=2",
+		availableRoomsURL + fixtureID + "&page=0",
+		availableRoomsURL + fixtureID + "&page=-1",
+		availableRoomsURL + fixtureID + "&page=abc",
+		availableRoomsURL + fixtureID + "&page_size=0",
+		availableRoomsURL + fixtureID + "&page_size=101",
+		availableRoomsURL + fixtureID + "&page_size=abc",
+		availableRoomsURL + fixtureID + "&page=1&page=2",
 	} {
 		t.Run(query, func(t *testing.T) {
 			if query == "" {
@@ -113,12 +120,18 @@ func TestAvailableRoomsPostgres(t *testing.T) {
 	wantRooms := []any{map[string]any{
 		"upstream_room_id": "R1", "room_name": "101", "building_name": "测试教学楼", "campus_name": "样本校区", "building_id": "WyJBIiwiQjEiXQ",
 	}}
-	assertRooms := func(path string, rooms []any) {
+	assertRoomsPage := func(path string, rooms []any, page, pageSize int, total int64) {
 		t.Helper()
 		assertQueryData(t, mux, path, map[string]any{
-			"data": map[string]any{"items": rooms},
+			"data": map[string]any{
+				"items": rooms, "page": float64(page), "page_size": float64(pageSize), "total": float64(total),
+			},
 			"meta": map[string]any{"snapshot_id": fixtureID},
 		})
+	}
+	assertRooms := func(path string, rooms []any) {
+		t.Helper()
+		assertRoomsPage(path, rooms, 1, 20, int64(len(rooms)))
 	}
 	assertRooms(availableRoomsURL+fixtureID, wantRooms)
 
@@ -146,6 +159,11 @@ func TestAvailableRoomsPostgres(t *testing.T) {
 	assertRooms(keywordRoute+"_", []any{})
 	assertRooms(keywordRoute+"999", []any{})
 	assertRooms(keywordRoute, campusRooms)
+	assertRoomsPage(campusRoomsURL+fixtureID+"&page_size=1", wantRooms, 1, 1, 2)
+	assertRoomsPage(campusRoomsURL+fixtureID+"&page_size=1&page=2", []any{room301}, 2, 1, 2)
+	assertRoomsPage(campusRoomsURL+fixtureID+"&page_size=1&page=3", []any{}, 3, 1, 2)
+	assertRoomsPage(campusRoomsURL+fixtureID+"&page=2&page_size=5", []any{}, 2, 5, 2)
+	assertRoomsPage(keywordRoute+"0&page_size=1&page=2", []any{room301}, 2, 1, 2)
 
 	const rangeURL = route + "&campus_id=A&date=2026-12-09"
 	assertRooms(rangeURL+"&start_block=0102&end_block=0506", wantRooms)

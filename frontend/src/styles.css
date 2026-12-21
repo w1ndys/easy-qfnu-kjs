@@ -102,6 +102,7 @@ body { margin: 0; color: var(--text); background: #f5f5f4; }
   color: var(--muted);
   text-align: center;
 }
+.pagination-row { display: flex; justify-content: center; margin-top: 12px; }
 
 .building-list { display: flex; flex-direction: column; gap: 14px; }
 .building-heading {

@@ -36,6 +36,8 @@ type AvailableRoomsQuery struct {
 	CampusID   string
 	BuildingID string // Empty selects all buildings in CampusID.
 	Keyword    string // Empty matches all room names; otherwise a literal substring.
+	Page       int
+	PageSize   int
 }
 
 type AvailableRoom struct {
@@ -46,12 +48,18 @@ type AvailableRoom struct {
 	CampusName       string `json:"campus_name"`
 }
 
-func (s *Store) ListAvailableRooms(ctx context.Context, q AvailableRoomsQuery) ([]AvailableRoom, error) {
+type AvailableRoomsResult struct {
+	Items []AvailableRoom
+	Total int64
+}
+
+func (s *Store) ListAvailableRooms(ctx context.Context, q AvailableRoomsQuery) (AvailableRoomsResult, error) {
+	var result AvailableRoomsResult
 	// Keep validation and the room list on the same database view, even if a
 	// concurrent publication and cleanup remove the requested snapshot.
 	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return nil, err
+		return result, err
 	}
 	defer tx.Rollback(context.Background())
 
@@ -70,13 +78,13 @@ func (s *Store) ListAvailableRooms(ctx context.Context, q AvailableRoomsQuery) (
 		Scan(&snapshotExists, &covered, &dayBlocks, &locationExists)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return nil, ErrNoPublishedData
+		return result, ErrNoPublishedData
 	case err != nil:
-		return nil, err
+		return result, err
 	case !snapshotExists:
-		return nil, ErrSnapshotExpired
+		return result, ErrSnapshotExpired
 	case !covered:
-		return nil, ErrDateOutOfCoverage
+		return result, ErrDateOutOfCoverage
 	}
 
 	start, end := 0, len(dayBlocks)-1
@@ -87,15 +95,33 @@ func (s *Store) ListAvailableRooms(ctx context.Context, q AvailableRoomsQuery) (
 		end = slices.Index(dayBlocks, q.EndBlock)
 	}
 	if start < 0 || end < 0 {
-		return nil, ErrInvalidBlock
+		return result, ErrInvalidBlock
 	}
 	if start > end {
-		return nil, ErrInvalidBlockRange
+		return result, ErrInvalidBlockRange
 	}
 	if !locationExists {
-		return nil, ErrLocationNotFound
+		return result, ErrLocationNotFound
 	}
 	blocks := dayBlocks[start : end+1]
+
+	err = tx.QueryRow(ctx, `
+		SELECT count(*)
+		FROM (
+			SELECT o.building_id, o.room_id
+			FROM observations o
+			WHERE o.snapshot_id = $1 AND o.date = $2 AND o.weekday = $3 AND o.block_code = ANY($4::text[])
+			  AND o.campus_id = $5 AND ($6 = '' OR o.building_id = $6) AND o.state = 'free'
+			GROUP BY o.building_id, o.room_id
+			HAVING count(*) = cardinality($4::text[])
+		) available
+		JOIN snapshot_rooms r ON r.snapshot_id = $1 AND r.campus_id = $5
+		                     AND r.building_id = available.building_id AND r.upstream_id = available.room_id
+		                     AND ($7 = '' OR strpos(lower(r.name), lower($7)) > 0)`,
+		q.SnapshotID, date, weekday, blocks, q.CampusID, q.BuildingID, q.Keyword).Scan(&result.Total)
+	if err != nil {
+		return result, err
+	}
 
 	// Each room has at most one observation per date and block. Matching the
 	// range's block count excludes both occupied and missing observations.
@@ -111,21 +137,23 @@ func (s *Store) ListAvailableRooms(ctx context.Context, q AvailableRoomsQuery) (
 		) available
 		JOIN snapshot_rooms r ON r.snapshot_id = $1 AND r.campus_id = $5
 		                     AND r.building_id = available.building_id AND r.upstream_id = available.room_id
-			                     AND ($7 = '' OR strpos(lower(r.name), lower($7)) > 0)
-			ORDER BY available.building_id, available.room_id`, q.SnapshotID, date, weekday, blocks, q.CampusID, q.BuildingID, q.Keyword)
+		                     AND ($7 = '' OR strpos(lower(r.name), lower($7)) > 0)
+		ORDER BY available.building_id, available.room_id
+		LIMIT $8 OFFSET $9`, q.SnapshotID, date, weekday, blocks, q.CampusID, q.BuildingID, q.Keyword,
+		q.PageSize, (q.Page-1)*q.PageSize)
 	if err != nil {
-		return nil, err
+		return result, err
 	}
-	rooms, err := pgx.AppendRows(make([]AvailableRoom, 0), rows, func(row pgx.CollectableRow) (AvailableRoom, error) {
+	result.Items, err = pgx.AppendRows(make([]AvailableRoom, 0), rows, func(row pgx.CollectableRow) (AvailableRoom, error) {
 		var room AvailableRoom
 		err := row.Scan(&room.UpstreamRoomID, &room.RoomName, &room.BuildingName, &room.CampusName, &room.SourceBuildingID)
 		return room, err
 	})
 	if err != nil {
-		return nil, err
+		return result, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return nil, err
+		return result, err
 	}
-	return rooms, nil
+	return result, nil
 }
