@@ -72,6 +72,20 @@ export interface RoomDetails {
   records: DetailRecord[]
 }
 
+export interface ContextData {
+  has_data: boolean
+  synced_at?: string
+  details_complete?: boolean
+  is_stale?: boolean
+}
+
+export interface AppContext {
+  snapshot_id: string
+  synced_at: string
+  details_complete: boolean
+  is_stale: boolean
+}
+
 export type Selection = {
   snapshot_id: string
   date: string
@@ -116,10 +130,15 @@ async function get<T>(path: string, signal: AbortSignal) {
 }
 
 export async function readContext(signal: AbortSignal) {
-  const response = await get<{ has_data: boolean }>('context', signal)
+  const response = await get<ContextData>('context', signal)
   if (!response.data.has_data) return null
   if (!response.meta.snapshot_id) throw new Error('当前数据缺少快照编号。')
-  return response.meta.snapshot_id
+  return {
+    snapshot_id: response.meta.snapshot_id,
+    synced_at: response.data.synced_at ?? '',
+    details_complete: response.data.details_complete ?? true,
+    is_stale: response.data.is_stale ?? false,
+  } satisfies AppContext
 }
 
 export async function readCatalog(snapshot: string, signal: AbortSignal) {

@@ -19,13 +19,27 @@ var (
 	ErrLocationNotFound  = errors.New("campus or building not found")
 )
 
-func (s *Store) CurrentSnapshotID(ctx context.Context) (string, error) {
-	var id string
-	err := s.Pool.QueryRow(ctx, `SELECT snapshot_id::text FROM active_snapshot`).Scan(&id)
+type CurrentSnapshot struct {
+	ID              string
+	PublishedAt     time.Time
+	DetailsComplete bool
+}
+
+func (s *Store) ReadCurrentSnapshot(ctx context.Context) (CurrentSnapshot, error) {
+	var current CurrentSnapshot
+	var publishedAt pgtype.Timestamptz
+	err := s.Pool.QueryRow(ctx, `
+		SELECT a.snapshot_id::text, s.published_at, s.details_complete
+		FROM active_snapshot a
+		JOIN snapshots s ON s.id = a.snapshot_id
+		WHERE a.singleton`).Scan(&current.ID, &publishedAt, &current.DetailsComplete)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+		return CurrentSnapshot{}, nil
 	}
-	return id, err
+	if publishedAt.Valid {
+		current.PublishedAt = publishedAt.Time
+	}
+	return current, err
 }
 
 type AvailableRoomsQuery struct {

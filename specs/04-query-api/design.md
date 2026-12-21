@@ -31,7 +31,7 @@
 
 | 方法与路径 | 参数 | data 要点 |
 |---|---|---|
-| `GET /context` | 无 | `has_data`；有数据时返回 snapshot_id、term、first_week_monday、sample_week、total_weeks、coverage_start/end、synced_at、is_stale、details_complete、today、timezone；无数据时不返回伪造编号 |
+| `GET /context` | 无 | `has_data`；已实现 snapshot_id、[synced_at、details_complete、is_stale](context-metadata.md)；term、first_week_monday、sample_week、total_weeks、coverage_start/end、today、timezone 待后续 |
 | `GET /catalog` | 必填 snapshot_id、date | 来源校区/楼、该星期适用的 blocks（code、periods、start_time、end_time）、有效筛选项 |
 | `GET /rooms/available` | snapshot_id、date、至少一个重复 `block` 参数；可选 campus_id/building_id/q/page/page_size | 已实现日期/节次范围、校区/楼筛选、[房名关键词 q](room-search.md)和[分页](room-pagination.md) |
 | `GET /rooms/day` | snapshot_id、date、building_id、upstream_room_id | 已实现最小契约，见[教室全天状态查询](room-day.md)。草案原 `room_id` 未对应数据库标识，改用结果中已有楼栋和上游房间编号组合定位，不新增本地房间编号；详情字段仍未实现 |

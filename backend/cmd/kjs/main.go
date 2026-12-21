@@ -130,7 +130,7 @@ func run() error {
 		cronSvc.Start()
 	}
 	mux := http.NewServeMux()
-	api.RegisterQueryRoutes(mux, s)
+	api.RegisterQueryRoutes(mux, s, c.PublicStaleAfter)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintln(w, `{"status":"alive"}`)

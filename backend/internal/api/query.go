@@ -19,22 +19,20 @@ import (
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/store"
 )
 
-const queryTimeout = 3 * time.Second
+const (
+	queryTimeout      = 3 * time.Second
+	defaultStaleAfter = 7 * 24 * time.Hour
+)
 
 var snapshotIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-func RegisterQueryRoutes(mux *http.ServeMux, s *store.Store) {
+func RegisterQueryRoutes(mux *http.ServeMux, s *store.Store, staleAfter ...time.Duration) {
+	threshold := defaultStaleAfter
+	if len(staleAfter) > 0 && staleAfter[0] > 0 {
+		threshold = staleAfter[0]
+	}
 	mux.HandleFunc("GET /api/v1/context", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
-		defer cancel()
-		id, err := s.CurrentSnapshotID(ctx)
-		if err != nil {
-			WriteError(w, queryErrorCode(err))
-			return
-		}
-		WriteData(w, id, struct {
-			HasData bool `json:"has_data"`
-		}{HasData: id != ""})
+		writeContext(w, r, s, threshold)
 	})
 
 	mux.HandleFunc("GET /api/v1/catalog", func(w http.ResponseWriter, r *http.Request) {
@@ -74,6 +72,44 @@ func RegisterQueryRoutes(mux *http.ServeMux, s *store.Store) {
 	mux.HandleFunc("GET /api/v1/rooms/details", func(w http.ResponseWriter, r *http.Request) {
 		writeRoomDetails(w, r, s)
 	})
+}
+
+func writeContext(w http.ResponseWriter, r *http.Request, s *store.Store, staleAfter time.Duration) {
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	current, err := s.ReadCurrentSnapshot(ctx)
+	if err != nil {
+		WriteError(w, queryErrorCode(err))
+		return
+	}
+	if current.ID == "" {
+		WriteData(w, "", struct {
+			HasData bool `json:"has_data"`
+		}{HasData: false})
+		return
+	}
+	syncedAt := ""
+	if !current.PublishedAt.IsZero() {
+		syncedAt = current.PublishedAt.UTC().Format(time.RFC3339)
+	}
+	WriteData(w, current.ID, struct {
+		HasData         bool   `json:"has_data"`
+		SyncedAt        string `json:"synced_at,omitempty"`
+		DetailsComplete bool   `json:"details_complete"`
+		IsStale         bool   `json:"is_stale"`
+	}{
+		HasData:         true,
+		SyncedAt:        syncedAt,
+		DetailsComplete: current.DetailsComplete,
+		IsStale:         isStale(current.PublishedAt, time.Now(), staleAfter),
+	})
+}
+
+func isStale(publishedAt, now time.Time, staleAfter time.Duration) bool {
+	if publishedAt.IsZero() {
+		return false
+	}
+	return now.Sub(publishedAt) > staleAfter
 }
 
 func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
