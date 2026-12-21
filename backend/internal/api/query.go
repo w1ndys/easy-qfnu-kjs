@@ -65,6 +65,10 @@ func RegisterQueryRoutes(mux *http.ServeMux, s *store.Store) {
 			Items []roomItem `json:"items"`
 		}{Items: items})
 	})
+
+	mux.HandleFunc("GET /api/v1/rooms/day", func(w http.ResponseWriter, r *http.Request) {
+		writeRoomDay(w, r, s)
+	})
 }
 
 func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
@@ -120,19 +124,27 @@ func parseAvailableRoomsQuery(raw string) (store.AvailableRoomsQuery, bool) {
 		return q, false
 	}
 
-	// Source building IDs are scoped to a campus. Encode the pair as one
-	// identifier so clients select exactly one building without a campus filter.
-	encoded, err := base64.RawURLEncoding.Strict().DecodeString(args.Get("building_id"))
-	if err != nil || !utf8.Valid(encoded) {
+	campus, building, ok := parseBuildingID(args.Get("building_id"))
+	if !ok {
 		return q, false
+	}
+	q.CampusID, q.BuildingID = campus, building
+	return q, true
+}
+
+// Source building IDs are scoped to a campus. The encoded pair identifies one
+// building without a separate campus filter.
+func parseBuildingID(value string) (string, string, bool) {
+	encoded, err := base64.RawURLEncoding.Strict().DecodeString(value)
+	if err != nil || !utf8.Valid(encoded) {
+		return "", "", false
 	}
 	var building []string
 	if err := json.Unmarshal(encoded, &building); err != nil || len(building) != 2 ||
 		!validQueryText(building[0], 256) || !validQueryText(building[1], 256) {
-		return q, false
+		return "", "", false
 	}
-	q.CampusID, q.BuildingID = building[0], building[1]
-	return q, true
+	return building[0], building[1], true
 }
 
 func encodeBuildingID(campus, building string) string {
