@@ -277,3 +277,19 @@ export async function adminRunErrors(id: string, page: number, pageSize: number,
   const response = await get<AdminRunErrorPage>(`admin/runs/${encodeURIComponent(id)}/errors?${query}`, signal)
   return response.data
 }
+
+export async function adminStartRun(csrfToken: string) {
+  const response = await request<{ run_id: string }>('admin/runs', {
+    method: 'POST',
+    headers: { 'X-CSRF-Token': csrfToken },
+  })
+  return response.data
+}
+
+export async function adminCancelRun(id: string, csrfToken: string) {
+  const response = await request<{ run_id: string; state: string; cancel_requested: boolean }>(
+    `admin/runs/${encodeURIComponent(id)}/cancel`,
+    { method: 'POST', headers: { 'X-CSRF-Token': csrfToken } },
+  )
+  return response.data
+}

@@ -31,6 +31,10 @@ func newRequestID() string {
 
 // WriteData accepts an empty snapshot ID when no data has been published.
 func WriteData(w http.ResponseWriter, snapshotID string, data any) {
+	writeData(w, http.StatusOK, snapshotID, data)
+}
+
+func writeData(w http.ResponseWriter, status int, snapshotID string, data any) {
 	meta := metadata{SnapshotID: snapshotID, RequestID: newRequestID()}
 	// Encode before committing HTTP 200 so a bad payload can still return JSON.
 	body, err := json.Marshal(struct {
@@ -42,47 +46,53 @@ func WriteData(w http.ResponseWriter, snapshotID string, data any) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }
 
 type ErrorCode string
 
 const (
-	InvalidArgument    ErrorCode = "invalid_argument"
-	NotFound           ErrorCode = "not_found"
-	NoPublishedData    ErrorCode = "no_published_data"
-	SnapshotExpired    ErrorCode = "snapshot_expired"
-	DateOutOfCoverage  ErrorCode = "date_out_of_coverage"
-	InvalidBlock       ErrorCode = "invalid_block"
-	InvalidBlockRange  ErrorCode = "invalid_block_range"
-	RunNotFound        ErrorCode = "run_not_found"
-	InvalidCredentials ErrorCode = "invalid_credentials"
-	Unauthorized       ErrorCode = "unauthorized"
-	Forbidden          ErrorCode = "forbidden"
-	RateLimited        ErrorCode = "rate_limited"
-	StorageUnavailable ErrorCode = "storage_unavailable"
-	InternalError      ErrorCode = "internal_error"
+	InvalidArgument      ErrorCode = "invalid_argument"
+	NotFound             ErrorCode = "not_found"
+	NoPublishedData      ErrorCode = "no_published_data"
+	SnapshotExpired      ErrorCode = "snapshot_expired"
+	DateOutOfCoverage    ErrorCode = "date_out_of_coverage"
+	InvalidBlock         ErrorCode = "invalid_block"
+	InvalidBlockRange    ErrorCode = "invalid_block_range"
+	RunNotFound          ErrorCode = "run_not_found"
+	SyncConfigIncomplete ErrorCode = "sync_config_incomplete"
+	SyncInProgress       ErrorCode = "sync_in_progress"
+	RunNotActive         ErrorCode = "run_not_active"
+	InvalidCredentials   ErrorCode = "invalid_credentials"
+	Unauthorized         ErrorCode = "unauthorized"
+	Forbidden            ErrorCode = "forbidden"
+	RateLimited          ErrorCode = "rate_limited"
+	StorageUnavailable   ErrorCode = "storage_unavailable"
+	InternalError        ErrorCode = "internal_error"
 )
 
 var publicErrors = map[ErrorCode]struct {
 	status  int
 	message string
 }{
-	InvalidArgument:    {http.StatusBadRequest, "请求参数无效"},
-	NotFound:           {http.StatusNotFound, "未找到指定的校区、教学楼、教室或时段记录"},
-	NoPublishedData:    {http.StatusConflict, "暂无已发布的数据"},
-	SnapshotExpired:    {http.StatusGone, "数据版本已过期，请刷新后重试"},
-	DateOutOfCoverage:  {http.StatusUnprocessableEntity, "查询日期超出数据覆盖范围"},
-	InvalidBlock:       {http.StatusUnprocessableEntity, "所选大节不适用于该日期"},
-	InvalidBlockRange:  {http.StatusUnprocessableEntity, "起始大节不能晚于终止大节"},
-	RunNotFound:        {http.StatusNotFound, "未找到指定的运行记录"},
-	InvalidCredentials: {http.StatusUnauthorized, "登录失败"},
-	Unauthorized:       {http.StatusUnauthorized, "请先登录"},
-	Forbidden:          {http.StatusForbidden, "请求校验失败"},
-	RateLimited:        {http.StatusTooManyRequests, "请求过于频繁，请稍后重试"},
-	StorageUnavailable: {http.StatusServiceUnavailable, "数据暂时不可用，请稍后重试"},
-	InternalError:      {http.StatusInternalServerError, "服务内部错误"},
+	InvalidArgument:      {http.StatusBadRequest, "请求参数无效"},
+	NotFound:             {http.StatusNotFound, "未找到指定的校区、教学楼、教室或时段记录"},
+	NoPublishedData:      {http.StatusConflict, "暂无已发布的数据"},
+	SnapshotExpired:      {http.StatusGone, "数据版本已过期，请刷新后重试"},
+	DateOutOfCoverage:    {http.StatusUnprocessableEntity, "查询日期超出数据覆盖范围"},
+	InvalidBlock:         {http.StatusUnprocessableEntity, "所选大节不适用于该日期"},
+	InvalidBlockRange:    {http.StatusUnprocessableEntity, "起始大节不能晚于终止大节"},
+	RunNotFound:          {http.StatusNotFound, "未找到指定的运行记录"},
+	SyncConfigIncomplete: {http.StatusUnprocessableEntity, "同步配置不完整，请检查同步配置"},
+	SyncInProgress:       {http.StatusConflict, "已有同步任务正在运行"},
+	RunNotActive:         {http.StatusConflict, "运行已结束，无法取消"},
+	InvalidCredentials:   {http.StatusUnauthorized, "登录失败"},
+	Unauthorized:         {http.StatusUnauthorized, "请先登录"},
+	Forbidden:            {http.StatusForbidden, "请求校验失败"},
+	RateLimited:          {http.StatusTooManyRequests, "请求过于频繁，请稍后重试"},
+	StorageUnavailable:   {http.StatusServiceUnavailable, "数据暂时不可用，请稍后重试"},
+	InternalError:        {http.StatusInternalServerError, "服务内部错误"},
 }
 
 // WriteError only exposes known codes and their fixed public messages.

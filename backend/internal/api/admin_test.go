@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/store"
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/testdb"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -310,4 +312,81 @@ func TestAdminRunsAndErrors(t *testing.T) {
 	}
 	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs/"+run2+"/errors?page=0", "", nil, cookie), http.StatusBadRequest, InvalidArgument)
 	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs/44444444-4444-4444-8444-444444444444/errors", "", nil, cookie), http.StatusNotFound, RunNotFound)
+}
+
+func TestAdminManualRunAndCancel(t *testing.T) {
+	s := testdb.Open(t)
+	cfg := adminTestConfig(t)
+	const runID = "55555555-5555-4555-8555-555555555555"
+	var startErr error
+	var trigger string
+	cfg.ValidateSync = func() error { return nil }
+	cfg.StartRun = func(value string) (string, error) {
+		trigger = value
+		if startErr != nil {
+			return "", startErr
+		}
+		return runID, nil
+	}
+	mux := http.NewServeMux()
+	RegisterAdminRoutes(mux, s, cfg)
+	assertErrorCode := func(w *httptest.ResponseRecorder, status int, code ErrorCode) {
+		t.Helper()
+		body, _ := readResponse(t, w, status)
+		if body["error"].(map[string]any)["code"] != string(code) {
+			t.Fatalf("error = %v, want %s", body, code)
+		}
+	}
+	assertErrorCode(adminRequest(t, mux, http.MethodPost, "/api/v1/admin/runs", "", nil, nil), http.StatusUnauthorized, Unauthorized)
+	cookie, csrf := adminLogin(t, mux)
+	assertErrorCode(adminRequest(t, mux, http.MethodPost, "/api/v1/admin/runs", "", nil, cookie), http.StatusForbidden, Forbidden)
+	assertErrorCode(adminRequest(t, mux, http.MethodPost, "/api/v1/admin/runs", "",
+		map[string]string{"X-CSRF-Token": "wrong"}, cookie), http.StatusForbidden, Forbidden)
+
+	w := adminRequest(t, mux, http.MethodPost, "/api/v1/admin/runs", "",
+		map[string]string{"X-CSRF-Token": csrf}, cookie)
+	body, _ := readResponse(t, w, http.StatusAccepted)
+	if body["data"].(map[string]any)["run_id"] != runID || trigger != "manual" || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("manual run response = %v trigger = %q", body, trigger)
+	}
+
+	startErr = store.ErrBusy
+	assertErrorCode(adminRequest(t, mux, http.MethodPost, "/api/v1/admin/runs", "",
+		map[string]string{"X-CSRF-Token": csrf}, cookie), http.StatusConflict, SyncInProgress)
+	startErr = nil
+	cfg.ValidateSync = func() error { return errors.New("missing config") }
+	cfgMux := http.NewServeMux()
+	RegisterAdminRoutes(cfgMux, s, cfg)
+	assertErrorCode(adminRequest(t, cfgMux, http.MethodPost, "/api/v1/admin/runs", "",
+		map[string]string{"X-CSRF-Token": csrf}, cookie), http.StatusUnprocessableEntity, SyncConfigIncomplete)
+
+	if _, err := s.Pool.Exec(t.Context(), `
+		INSERT INTO sync_runs (id, trigger, state, phase, scope) VALUES ($1, 'manual', 'running', 'login', '{}')`, runID); err != nil {
+		t.Fatal(err)
+	}
+	cancelURL := "/api/v1/admin/runs/" + runID + "/cancel"
+	assertErrorCode(adminRequest(t, mux, http.MethodPost, cancelURL, "", nil, cookie), http.StatusForbidden, Forbidden)
+	w = adminRequest(t, mux, http.MethodPost, cancelURL, "",
+		map[string]string{"X-CSRF-Token": csrf}, cookie)
+	body, _ = readResponse(t, w, http.StatusAccepted)
+	cancelled := body["data"].(map[string]any)
+	if cancelled["run_id"] != runID || cancelled["state"] != "running" || cancelled["cancel_requested"] != true {
+		t.Fatalf("cancel response = %v", cancelled)
+	}
+	var requested bool
+	if err := s.Pool.QueryRow(t.Context(), `SELECT cancel_requested FROM sync_runs WHERE id = $1`, runID).Scan(&requested); err != nil || !requested {
+		t.Fatalf("cancel not persisted: %v, %v", requested, err)
+	}
+	w = adminRequest(t, mux, http.MethodPost, cancelURL, "",
+		map[string]string{"X-CSRF-Token": csrf}, cookie)
+	_, _ = readResponse(t, w, http.StatusAccepted)
+	if _, err := s.Pool.Exec(t.Context(), `UPDATE sync_runs SET state='cancelled', finished_at=now() WHERE id=$1`, runID); err != nil {
+		t.Fatal(err)
+	}
+	assertErrorCode(adminRequest(t, mux, http.MethodPost, cancelURL, "",
+		map[string]string{"X-CSRF-Token": csrf}, cookie), http.StatusConflict, RunNotActive)
+	assertErrorCode(adminRequest(t, mux, http.MethodPost, "/api/v1/admin/runs/66666666-6666-4666-8666-666666666666/cancel", "",
+		map[string]string{"X-CSRF-Token": csrf}, cookie), http.StatusNotFound, RunNotFound)
+	assertErrorCode(adminRequest(t, mux, http.MethodPost, "/api/v1/admin/runs/not-a-uuid/cancel", "",
+		map[string]string{"X-CSRF-Token": csrf}, cookie), http.StatusBadRequest, InvalidArgument)
 }

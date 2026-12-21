@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Col, Descriptions, Empty, Flex, Form, Input, Layout, Menu, Progress, Row, Space, Spin, Statistic, Table, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Col, Descriptions, Empty, Flex, Form, Input, Layout, Menu, Popconfirm, Progress, Row, Space, Spin, Statistic, Table, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useEffect, useState } from 'react'
-import { APIError, adminLogin, adminLogout, adminOverview, adminRun, adminRunErrors, adminRuns, adminSession, type AdminOverview, type AdminRun, type AdminRunDetail, type AdminRunError, type AdminSession } from './api'
+import { APIError, adminCancelRun, adminLogin, adminLogout, adminOverview, adminRun, adminRunErrors, adminRuns, adminSession, adminStartRun, type AdminOverview, type AdminRun, type AdminRunDetail, type AdminRunError, type AdminSession } from './api'
 import './admin.css'
 
 const { Content, Header } = Layout
@@ -57,6 +57,10 @@ function useUnauthorizedRedirect(error: unknown) {
 
 function errorDescription(error: Error) {
   return error instanceof APIError ? error.message : '请检查服务连接后重试。'
+}
+
+function caughtDescription(error: unknown) {
+  return error instanceof Error ? errorDescription(error) : '操作失败，请稍后重试。'
 }
 
 export default function AdminApp() {
@@ -160,36 +164,88 @@ function AdminConsole({ session, path }: { session: AdminSession; path: string }
       </div>
     </Header>
     <Content className="admin-content">
-      {path === '/admin' && <AdminOverviewPage />}
+      {path === '/admin' && <AdminOverviewPage session={session} />}
       {path === '/admin/runs' && <AdminRunsPage />}
-      {runID && <AdminRunDetailPage runID={runID} />}
+      {runID && <AdminRunDetailPage runID={runID} session={session} />}
     </Content>
   </Layout>
 }
 
-function AdminOverviewPage() {
+function AdminOverviewPage({ session }: { session: AdminSession }) {
+  const [starting, setStarting] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
+  const [cancelRequestedID, setCancelRequestedID] = useState<string | null>(null)
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const overview = useQuery({
     queryKey: ['admin-overview'],
     queryFn: ({ signal }) => adminOverview(signal),
+    refetchInterval: (query) => query.state.data?.latest_run?.state === 'running' ? 3000 : false,
   })
   useUnauthorizedRedirect(overview.error)
+  async function startRun() {
+    setStarting(true)
+    setFeedback(null)
+    try {
+      const result = await adminStartRun(session.csrf_token)
+      setCancelRequestedID(null)
+      setFeedback({ type: 'success', text: `已开始同步，运行编号 ${result.run_id}` })
+      await overview.refetch()
+    } catch (error) {
+      if (error instanceof APIError && error.status === 401) {
+        window.location.replace(loginPath)
+        return
+      }
+      setFeedback({ type: 'error', text: caughtDescription(error) })
+    } finally {
+      setStarting(false)
+    }
+  }
+  async function cancelRun(id: string) {
+    setCancelling(true)
+    setFeedback(null)
+    try {
+      await adminCancelRun(id, session.csrf_token)
+      setCancelRequestedID(id)
+      setFeedback({ type: 'success', text: '已请求取消同步。' })
+      await overview.refetch()
+    } catch (error) {
+      if (error instanceof APIError && error.status === 401) {
+        window.location.replace(loginPath)
+        return
+      }
+      setFeedback({ type: 'error', text: caughtDescription(error) })
+    } finally {
+      setCancelling(false)
+    }
+  }
   return <>
     <Flex align="baseline" justify="space-between" wrap gap="small" className="admin-page-heading">
       <Title level={2} className="admin-page-title">运行总览</Title>
       <Space>
+        <Popconfirm title="立即执行一次同步？" description="同步期间其他手动或定时任务会跳过。"
+          onConfirm={() => void startRun()} okText="开始同步" cancelText="取消">
+          <Button type="primary" loading={starting}>立即同步</Button>
+        </Popconfirm>
         <Button onClick={() => void overview.refetch()} loading={overview.isFetching}>刷新</Button>
       </Space>
     </Flex>
+    {feedback && <Alert className="admin-feedback" closable showIcon type={feedback.type} title={feedback.text}
+      onClose={() => setFeedback(null)} />}
     {overview.isPending && <Card><Flex align="center" gap="small" role="status"><Spin size="small" /> <Text>正在读取总览…</Text></Flex></Card>}
     {overview.isError && !(overview.error instanceof APIError && overview.error.status === 401) && <Card>
       <Alert showIcon type="error" title="读取总览失败" description={errorDescription(overview.error)}
         action={<Button onClick={() => void overview.refetch()}>重试</Button>} />
     </Card>}
-    {overview.isSuccess && <OverviewData overview={overview.data} />}
+    {overview.isSuccess && <OverviewData overview={overview.data} cancelling={cancelling} cancelRequestedID={cancelRequestedID} onCancel={cancelRun} />}
   </>
 }
 
-function OverviewData({ overview }: { overview: AdminOverview }) {
+function OverviewData({ overview, cancelling, cancelRequestedID, onCancel }: {
+  overview: AdminOverview
+  cancelling: boolean
+  cancelRequestedID: string | null
+  onCancel: (id: string) => Promise<void>
+}) {
   const snapshot = overview.snapshot
   const run = overview.latest_run
   return <Row gutter={[16, 16]}>
@@ -208,6 +264,12 @@ function OverviewData({ overview }: { overview: AdminOverview }) {
     <Col xs={24} xl={13}>
       <Card className="admin-card" title="最近同步"
         extra={run && <Space>
+          {run.state === 'running' && (cancelRequestedID === run.id
+            ? <Button danger size="small" disabled>已请求取消</Button>
+            : <Popconfirm title="取消当前同步？" description="已写入的数据保留为候选，不切换已发布快照。"
+              onConfirm={() => void onCancel(run.id)} okText="确认取消" cancelText="返回" okButtonProps={{ danger: true }}>
+              <Button danger size="small" loading={cancelling}>取消同步</Button>
+            </Popconfirm>)}
           <Tag color={runStateColor(run.state)}>{runStateLabel(run.state)}</Tag>
           <Button type="link" size="small" onClick={() => window.location.assign(`/admin/runs/${run.id}`)}>查看详情</Button>
         </Space>}>
@@ -272,6 +334,7 @@ function AdminRunsPage() {
   const runs = useQuery({
     queryKey: ['admin-runs', page, pageSize],
     queryFn: ({ signal }) => adminRuns(page, pageSize, signal),
+    refetchInterval: (query) => query.state.data?.items.some((run) => run.state === 'running') ? 3000 : false,
   })
   useUnauthorizedRedirect(runs.error)
   const columns: ColumnsType<AdminRun> = [
@@ -312,10 +375,13 @@ function AdminRunsPage() {
   </>
 }
 
-function AdminRunDetailPage({ runID }: { runID: string }) {
+function AdminRunDetailPage({ runID, session }: { runID: string; session: AdminSession }) {
+  const [cancelling, setCancelling] = useState(false)
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const run = useQuery({
     queryKey: ['admin-run', runID],
     queryFn: ({ signal }) => adminRun(runID, signal),
+    refetchInterval: (query) => query.state.data?.state === 'running' ? 3000 : false,
   })
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
@@ -327,6 +393,24 @@ function AdminRunDetailPage({ runID }: { runID: string }) {
   useUnauthorizedRedirect(run.error)
   useUnauthorizedRedirect(errors.error)
   const missing = run.error instanceof APIError && run.error.status === 404
+  async function cancelRun() {
+    setCancelling(true)
+    setFeedback(null)
+    try {
+      await adminCancelRun(runID, session.csrf_token)
+      setFeedback({ type: 'success', text: '已请求取消同步。' })
+      await run.refetch()
+      if (run.isSuccess) await errors.refetch()
+    } catch (error) {
+      if (error instanceof APIError && error.status === 401) {
+        window.location.replace(loginPath)
+        return
+      }
+      setFeedback({ type: 'error', text: caughtDescription(error) })
+    } finally {
+      setCancelling(false)
+    }
+  }
   const errorColumns: ColumnsType<AdminRunError> = [
     { title: '阶段', dataIndex: 'phase', width: 100 },
     { title: '校区', dataIndex: 'campus_id', width: 90, render: (value: string | null) => value ?? '—' },
@@ -340,8 +424,18 @@ function AdminRunDetailPage({ runID }: { runID: string }) {
     <Button type="link" className="admin-back" onClick={() => window.location.assign('/admin/runs')}>← 返回运行记录</Button>
     <Flex align="baseline" justify="space-between" wrap gap="small" className="admin-page-heading">
       <Title level={2} className="admin-page-title">运行详情</Title>
-      <Button onClick={() => { void run.refetch(); if (run.isSuccess) void errors.refetch() }} loading={run.isFetching || errors.isFetching}>刷新</Button>
+      <Space>
+        {run.isSuccess && run.data.state === 'running' && (run.data.cancel_requested
+          ? <Button danger disabled>已请求取消</Button>
+          : <Popconfirm title="取消当前同步？" description="已写入的数据保留为候选，不切换已发布快照。"
+            onConfirm={() => void cancelRun()} okText="确认取消" cancelText="返回" okButtonProps={{ danger: true }}>
+            <Button danger loading={cancelling}>取消同步</Button>
+          </Popconfirm>)}
+        <Button onClick={() => { void run.refetch(); if (run.isSuccess) void errors.refetch() }} loading={run.isFetching || errors.isFetching}>刷新</Button>
+      </Space>
     </Flex>
+    {feedback && <Alert className="admin-feedback" closable showIcon type={feedback.type} title={feedback.text}
+      onClose={() => setFeedback(null)} />}
     {run.isPending && <Card><Flex align="center" gap="small" role="status"><Spin size="small" /> <Text>正在读取运行详情…</Text></Flex></Card>}
     {run.isError && (missing
       ? <Card><Alert showIcon type="warning" title="运行记录不存在" description="请返回运行记录列表查看其他记录。"
