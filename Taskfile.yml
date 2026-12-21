@@ -45,6 +45,23 @@ tasks:
         --build-arg "BUILD_TIME=${BUILD_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
         -t "easy-qfnu-kjs-backend:${IMAGE_TAG:-dev}" .
 
+  image-web:
+    desc: Build the fixed-version Nginx web image
+    cmds:
+      - >-
+        docker build -f deploy/web.Dockerfile
+        --build-arg "VERSION=${VERSION:-${IMAGE_TAG:-dev}}"
+        --build-arg "REVISION=${REVISION:-$(git rev-parse HEAD)}"
+        --build-arg "BUILD_TIME=${BUILD_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+        --build-arg "NPM_REGISTRY=${NPM_REGISTRY:-https://registry.npmmirror.com}"
+        -t "easy-qfnu-kjs-web:${IMAGE_TAG:-dev}" .
+
+  images:
+    desc: Build both backend and web images with one release tag
+    cmds:
+      - task: image-backend
+      - task: image-web
+
   dev-db:
     desc: Start the development PostgreSQL container
     cmds:
