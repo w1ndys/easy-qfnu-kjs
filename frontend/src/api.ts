@@ -154,6 +154,29 @@ export interface AdminRunErrorPage {
   total: number
 }
 
+export interface ConfigIssue {
+  field: string
+  message: string
+}
+
+export type ConfigSource = 'default' | 'env' | 'webui'
+
+export interface RuntimeConfigSettings {
+  ocr_base_url: string
+  sync_buildings: string[]
+  sync_enabled: boolean
+  sync_cron: string
+  upstream_interval: string
+}
+
+export interface RuntimeConfigView {
+  settings: RuntimeConfigSettings
+  sources: Record<keyof RuntimeConfigSettings, ConfigSource>
+  issues: ConfigIssue[]
+  valid: boolean
+  credentials_configured: boolean
+}
+
 export type Selection = {
   snapshot_id: string
   date: string
@@ -176,7 +199,13 @@ export interface DetailSelection extends DaySelection {
 }
 
 export class APIError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string, readonly retryAfter?: number) {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly retryAfter?: number,
+    readonly issues: ConfigIssue[] = [],
+  ) {
     super(message)
   }
 }
@@ -191,7 +220,14 @@ async function request<T>(path: string, init: RequestInit = {}) {
       const seconds = Number(retryHeader)
       if (seconds > 0) retryAfter = seconds
     }
-    throw new APIError(response.status, body?.error?.code ?? '', body?.error?.message ?? '服务暂时不可用。', retryAfter)
+    const issues = Array.isArray(body?.error?.issues) ? body.error.issues as ConfigIssue[] : []
+    throw new APIError(
+      response.status,
+      body?.error?.code ?? '',
+      body?.error?.message ?? '服务暂时不可用。',
+      retryAfter,
+      issues,
+    )
   }
   if (!body?.data) throw new Error('服务响应无法读取。')
   return body as { data: T; meta: { snapshot_id?: string } }
@@ -291,5 +327,22 @@ export async function adminCancelRun(id: string, csrfToken: string) {
     `admin/runs/${encodeURIComponent(id)}/cancel`,
     { method: 'POST', headers: { 'X-CSRF-Token': csrfToken } },
   )
+  return response.data
+}
+
+export async function adminConfig(signal: AbortSignal) {
+  const response = await get<RuntimeConfigView>('admin/config', signal)
+  return response.data
+}
+
+export async function adminUpdateConfig(
+  patch: Partial<RuntimeConfigSettings>,
+  csrfToken: string,
+) {
+  const response = await request<RuntimeConfigView>('admin/config', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+    body: JSON.stringify(patch),
+  })
   return response.data
 }

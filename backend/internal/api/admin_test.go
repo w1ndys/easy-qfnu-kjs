@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/config"
+	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/runtimeconfig"
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/store"
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/testdb"
 	"golang.org/x/crypto/bcrypt"
@@ -312,6 +314,125 @@ func TestAdminRunsAndErrors(t *testing.T) {
 	}
 	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs/"+run2+"/errors?page=0", "", nil, cookie), http.StatusBadRequest, InvalidArgument)
 	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/runs/44444444-4444-4444-8444-444444444444/errors", "", nil, cookie), http.StatusNotFound, RunNotFound)
+}
+
+func TestAdminConfigReadUpdateAndValidation(t *testing.T) {
+	s := testdb.Open(t)
+	assertErrorCode := func(w *httptest.ResponseRecorder, status int, code ErrorCode) {
+		t.Helper()
+		body, _ := readResponse(t, w, status)
+		if body["error"].(map[string]any)["code"] != string(code) {
+			t.Fatalf("error = %v, want %s", body, code)
+		}
+	}
+	rt := &runtimeconfig.Service{
+		Store: s,
+		Base: config.Config{
+			OCRBaseURL: "http://127.0.0.1:8000", Buildings: []string{"格物楼"},
+			Cron: "0 3 * * *", Interval: time.Second,
+			Username: "fixture-user", Password: "fixture-credential-secret",
+		},
+	}
+	cfg := adminTestConfig(t)
+	cfg.RuntimeConfig = rt
+	updatedCount := 0
+	var updated runtimeconfig.View
+	cfg.OnConfigUpdated = func(view runtimeconfig.View) {
+		updatedCount++
+		updated = view
+	}
+	mux := http.NewServeMux()
+	RegisterAdminRoutes(mux, s, cfg)
+
+	assertErrorCode(adminRequest(t, mux, http.MethodGet, "/api/v1/admin/config", "", nil, nil),
+		http.StatusUnauthorized, Unauthorized)
+	cookie, csrf := adminLogin(t, mux)
+
+	w := adminRequest(t, mux, http.MethodGet, "/api/v1/admin/config", "", nil, cookie)
+	body, _ := readResponse(t, w, http.StatusOK)
+	if w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("config response is cacheable")
+	}
+	data := body["data"].(map[string]any)
+	settings := data["settings"].(map[string]any)
+	sources := data["sources"].(map[string]any)
+	if data["valid"] != true || data["credentials_configured"] != true ||
+		settings["ocr_base_url"] != "http://127.0.0.1:8000" ||
+		sources["sync_cron"] != "default" || len(data["issues"].([]any)) != 0 {
+		t.Fatalf("initial config = %v", data)
+	}
+
+	withoutCSRF := adminRequest(t, mux, http.MethodPatch, "/api/v1/admin/config",
+		`{"upstream_interval":"2s"}`, nil, cookie)
+	assertErrorCode(withoutCSRF, http.StatusForbidden, Forbidden)
+
+	w = adminRequest(t, mux, http.MethodPatch, "/api/v1/admin/config", `{
+		"ocr_base_url":"http://127.0.0.1:9000",
+		"sync_buildings":[" 格物楼 ","格物楼","致知楼"],
+		"sync_enabled":true,
+		"sync_cron":"0 4 * * *",
+		"upstream_interval":"2s"
+	}`, map[string]string{"X-CSRF-Token": csrf}, cookie)
+	body, _ = readResponse(t, w, http.StatusOK)
+	data = body["data"].(map[string]any)
+	settings = data["settings"].(map[string]any)
+	sources = data["sources"].(map[string]any)
+	if settings["ocr_base_url"] != "http://127.0.0.1:9000" ||
+		settings["sync_enabled"] != true || settings["sync_cron"] != "0 4 * * *" ||
+		settings["upstream_interval"] != "2s" || len(settings["sync_buildings"].([]any)) != 2 ||
+		sources["ocr_base_url"] != "webui" || sources["sync_cron"] != "webui" {
+		t.Fatalf("updated config = %v", data)
+	}
+	if updatedCount != 1 || !updated.Valid || updated.Settings.SyncCron != "0 4 * * *" {
+		t.Fatalf("updated callback count = %d view = %+v", updatedCount, updated)
+	}
+
+	w = adminRequest(t, mux, http.MethodPatch, "/api/v1/admin/config", `{
+		"ocr_base_url":"http://127.0.0.1:9000?token=private-value",
+		"sync_cron":"not a cron",
+		"upstream_interval":"0s"
+	}`, map[string]string{"X-CSRF-Token": csrf}, cookie)
+	body, _ = readResponse(t, w, http.StatusUnprocessableEntity)
+	problem := body["error"].(map[string]any)
+	issues, _ := problem["issues"].([]any)
+	if problem["code"] != "invalid_config" || problem["message"] != "配置校验失败" || len(issues) != 3 {
+		t.Fatalf("invalid config response = %v", body)
+	}
+	fields := make(map[string]bool)
+	for _, raw := range issues {
+		issue := raw.(map[string]any)
+		fields[issue["field"].(string)] = true
+	}
+	for _, field := range []string{"ocr_base_url", "sync_cron", "upstream_interval"} {
+		if !fields[field] {
+			t.Fatalf("issues = %v, missing %s", issues, field)
+		}
+	}
+	if strings.Contains(w.Body.String(), "private-value") || updatedCount != 1 {
+		t.Fatalf("invalid update leaked input or applied: %s, callbacks = %d", w.Body.String(), updatedCount)
+	}
+
+	w = adminRequest(t, mux, http.MethodGet, "/api/v1/admin/config", "", nil, cookie)
+	body, _ = readResponse(t, w, http.StatusOK)
+	text := w.Body.String()
+	for _, secret := range []string{cfg.PasswordHash, cfg.SessionSecret, cookie.Value, "fixture-credential-secret"} {
+		if strings.Contains(text, secret) {
+			t.Fatal("config response exposed a secret")
+		}
+	}
+	data = body["data"].(map[string]any)
+	settings = data["settings"].(map[string]any)
+	if settings["ocr_base_url"] != "http://127.0.0.1:9000" ||
+		settings["sync_cron"] != "0 4 * * *" || settings["upstream_interval"] != "2s" {
+		t.Fatalf("persisted config = %v", data)
+	}
+
+	w = adminRequest(t, mux, http.MethodGet, "/api/v1/admin/overview", "", nil, cookie)
+	body, _ = readResponse(t, w, http.StatusOK)
+	data = body["data"].(map[string]any)
+	if data["sync_enabled"] != true || data["next_sync_at"] == "" {
+		t.Fatalf("overview did not use runtime config = %v", data)
+	}
 }
 
 func TestAdminManualRunAndCancel(t *testing.T) {

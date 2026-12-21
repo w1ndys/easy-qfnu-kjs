@@ -103,6 +103,24 @@
 .admin-table-error { padding: 16px; }
 .admin-back { padding-inline: 0; margin-bottom: 4px; }
 
+.admin-config-form .ant-form-item {
+  margin-bottom: 18px;
+}
+
+.admin-config-form .ant-form-item-label > label {
+  width: 100%;
+}
+
+.admin-config-form .ant-form-item-label .ant-tag {
+  margin-inline-end: 0;
+  font-weight: 400;
+}
+
+.admin-config-issues {
+  margin: 0;
+  padding-left: 18px;
+}
+
 .admin-run-stats {
   margin-top: 16px;
 }

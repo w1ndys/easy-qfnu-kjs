@@ -63,6 +63,8 @@ curl http://127.0.0.1:8080/readyz
 | `SYNC_ALLOW_PARTIAL` | `false`；详情失败时默认不发布。显式 true 才允许完整矩阵带 unavailable 详情发布 |
 | `SNAPSHOT_RETENTION` | `24h`；清理旧快照和失败候选，排除当前快照与活动轮次 |
 
+`OCR_BASE_URL`、`SYNC_BUILDINGS`、`SYNC_ENABLED`、`SYNC_CRON` 和 `UPSTREAM_INTERVAL` 可由管理员在 WebUI 保存覆盖；优先级为 WebUI 保存值、环境变量、代码默认值。其余启动参数和教务凭据不由 WebUI 编辑。
+
 ### 公开查询限流
 
 公开查询路由 `/api/v1/` 默认按来源地址每分钟 60 次、突发 10 次限流，超限返回 `429 rate_limited` 与 `Retry-After` 秒数；`/healthz`、`/readyz` 不限流。默认最多保留 10000 个来源桶，空闲 10 分钟清理，容量满时先清理空闲再淘汰最久未访问来源。只信任 `PUBLIC_TRUSTED_PROXIES` 中的代理来源，未受信任来源的 `X-Forwarded-For`、`X-Real-IP` 无效。详见[公开查询限流与受信代理](../specs/04-query-api/public-rate-limit.md)。
@@ -87,7 +89,7 @@ PUBLIC_STALE_AFTER=168h
 
 运行 [ddddocr-fastapi](https://github.com/sml2h3/ddddocr-fastapi) 后，将 `OCR_BASE_URL` 设为后端能访问的地址。Go 服务跑在宿主机时可填 `http://127.0.0.1:8000`（端口由 OCR 容器映射）。两个容器在同一 Docker 网络时可填 `http://ocr:8000`，其中 `ocr` 是服务名。后端自动追加 `/ocr`，上传 Base64 图片表单并读取 JSON 的 `data`。OCR 请求只携带验证码图片。
 
-管理端上线后，OCR Base URL、同步范围、定时和频率应优先在 WebUI 配置。现阶段通过环境变量配置。详见 [管理端需求](../specs/06-admin/requirements.md)。
+管理端登录后可在 `/admin/config` 配置 OCR Base URL、同步范围、定时和频率。保存值持久化到 PostgreSQL，新任务使用新值，运行中任务保持启动时配置。详见[运营配置](../specs/06-admin/config.md)。
 
 ### 维护命令
 
