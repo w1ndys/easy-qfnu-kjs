@@ -63,6 +63,17 @@ curl http://127.0.0.1:8080/readyz
 | `SYNC_ALLOW_PARTIAL` | `false`；详情失败时默认不发布。显式 true 才允许完整矩阵带 unavailable 详情发布 |
 | `SNAPSHOT_RETENTION` | `24h`；清理旧快照和失败候选，排除当前快照与活动轮次 |
 
+### 公开查询限流
+
+公开查询路由 `/api/v1/` 默认按来源地址每分钟 60 次、突发 10 次限流，超限返回 `429 rate_limited` 与 `Retry-After` 秒数；`/healthz`、`/readyz` 不限流。默认最多保留 10000 个来源桶，空闲 10 分钟清理，容量满时先清理空闲再淘汰最久未访问来源。只信任 `PUBLIC_TRUSTED_PROXIES` 中的代理来源，未受信任来源的 `X-Forwarded-For`、`X-Real-IP` 无效。详见[公开查询限流与受信代理](../specs/04-query-api/public-rate-limit.md)。
+
+```sh
+PUBLIC_RATE_LIMIT_PER_MINUTE=60
+PUBLIC_RATE_LIMIT_BURST=10
+# 逗号分隔的 IP 或 CIDR，例如 127.0.0.1,10.0.0.0/8
+PUBLIC_TRUSTED_PROXIES=
+```
+
 限定楼不存在或匹配多处时整轮失败，避免误采其他楼。房间使用“来源校区 + 来源楼 + 上游房号”身份，不按名称合并或擅自跨校区去重。保留所有返回房间，不按办公室/实验室名称过滤。遇到尚无实测结构的零房间矩阵时保守失败，不用猜测的空结果清空本地数据。
 
 ### 配置独立 OCR 服务

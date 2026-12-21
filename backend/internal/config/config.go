@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/robfig/cron/v3"
 	"github.com/w1ndys/easy-qfnu-kjs/backend/internal/upstream"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -16,6 +17,8 @@ type Config struct {
 	Buildings                                                                []string
 	Enabled, AllowPartial                                                    bool
 	Interval, RequestTimeout, OCRTimeout, RunTimeout, Retention              time.Duration
+	PublicRateLimitPerMinute, PublicRateLimitBurst                           int
+	PublicTrustedProxies                                                     []netip.Prefix
 }
 
 func Load() (Config, error) {
@@ -41,6 +44,19 @@ func Load() (Config, error) {
 		if e != nil {
 			return c, fmt.Errorf("invalid %s", v.key)
 		}
+	}
+	for _, v := range []struct {
+		key, def string
+		out      *int
+	}{{"PUBLIC_RATE_LIMIT_PER_MINUTE", "60", &c.PublicRateLimitPerMinute}, {"PUBLIC_RATE_LIMIT_BURST", "10", &c.PublicRateLimitBurst}} {
+		*v.out, e = strconv.Atoi(env(v.key, v.def))
+		if e != nil || *v.out <= 0 {
+			return c, fmt.Errorf("invalid %s", v.key)
+		}
+	}
+	c.PublicTrustedProxies, e = parseTrustedProxies(list(os.Getenv("PUBLIC_TRUSTED_PROXIES")))
+	if e != nil {
+		return c, e
 	}
 	// Scheduling cannot override the application's fixed business timezone.
 	if strings.Contains(c.Cron, "TZ=") {
@@ -88,4 +104,22 @@ func list(s string) []string {
 		}
 	}
 	return r
+}
+
+func parseTrustedProxies(values []string) ([]netip.Prefix, error) {
+	prefixes := make([]netip.Prefix, 0, len(values))
+	for _, value := range values {
+		prefix, err := netip.ParsePrefix(value)
+		if err == nil {
+			prefixes = append(prefixes, prefix.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(value)
+		if err != nil {
+			return nil, errors.New("invalid PUBLIC_TRUSTED_PROXIES")
+		}
+		addr = addr.Unmap()
+		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return prefixes, nil
 }

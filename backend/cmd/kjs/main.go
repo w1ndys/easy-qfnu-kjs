@@ -146,7 +146,12 @@ func run() error {
 		}
 		fmt.Fprintln(w, `{"status":"ready"}`)
 	})
-	server := &http.Server{Addr: c.HTTPAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+	limiter := api.NewPublicRateLimiter(api.PublicRateLimitConfig{
+		PerMinute:      c.PublicRateLimitPerMinute,
+		Burst:          c.PublicRateLimitBurst,
+		TrustedProxies: c.PublicTrustedProxies,
+	})
+	server := &http.Server{Addr: c.HTTPAddr, Handler: limiter.Middleware(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	errCh := make(chan error, 1)
 	go func() { errCh <- server.ListenAndServe() }()
 	slog.Info("backend started", "sync_enabled", c.Enabled)
