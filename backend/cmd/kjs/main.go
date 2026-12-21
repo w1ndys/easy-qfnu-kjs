@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -53,6 +55,12 @@ func run() error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(buildinfo.Current())
 	}
+	if len(args) > 0 && args[0] == "probe" {
+		if len(args) != 2 {
+			return errors.New("probe requires one HTTP(S) URL")
+		}
+		return runProbe(args[1])
+	}
 	if len(args) > 0 && args[0] == "admin-hash" {
 		return runAdminHash()
 	}
@@ -61,7 +69,7 @@ func run() error {
 		cmd = args[0]
 	}
 	if cmd != "serve" && cmd != "migrate" && cmd != "sync" {
-		return errors.New("usage: kjs [serve|migrate|sync once|sync status|sync cancel <run-id>|version|admin-hash]")
+		return errors.New("usage: kjs [serve|migrate|sync once|sync status|sync cancel <run-id>|version|probe <url>|admin-hash]")
 	}
 	c, e := config.Load()
 	if e != nil {
@@ -303,6 +311,29 @@ func runAdminHash() error {
 		return err
 	}
 	fmt.Println(string(hash))
+	return nil
+}
+
+func runProbe(target string) error {
+	parsed, err := url.Parse(target)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil {
+		return errors.New("invalid probe URL")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return errors.New("invalid probe URL")
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return errors.New("probe request failed")
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return fmt.Errorf("probe returned HTTP %d", response.StatusCode)
+	}
 	return nil
 }
 

@@ -43,6 +43,8 @@ curl http://127.0.0.1:8080/readyz
 
 `version` 输出构建版本、Git SHA 与 UTC 构建时间，不需要数据库或教务配置。`healthz` 表示进程存活；数据库不可用时 `readyz` 返回 503。HTTP 另提供读取已发布快照的[单大节空闲教室查询](../specs/04-query-api/available-rooms.md)。
 
+`kjs probe http://127.0.0.1:8080/readyz` 对本地 HTTP 探针执行一次 GET，仅 2xx 返回成功；该命令供无 shell 的容器镜像健康检查使用，不读取应用配置。
+
 ## 同步配置
 
 完整样例见仓库根 `.env.example`。
