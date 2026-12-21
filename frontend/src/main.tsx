@@ -10,13 +10,30 @@ import './styles.css'
 
 dayjs.locale('zh-cn')
 const AdminApp = lazy(() => import('./AdminApp'))
-const isAdmin = window.location.pathname.startsWith('/admin')
+const ScreenApp = lazy(() => import('./ScreenApp'))
+const pathname = window.location.pathname
+const isAdmin = pathname.startsWith('/admin')
+const isScreen = pathname === '/screen' || pathname === '/screen/'
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: { retry: false, refetchOnWindowFocus: false },
   },
 })
+
+function RoutedApp() {
+  if (isAdmin) {
+    return <Suspense fallback={<main className="page"><section className="panel state-panel" role="status">正在加载管理端…</section></main>}>
+      <AdminApp />
+    </Suspense>
+  }
+  if (isScreen) {
+    return <Suspense fallback={<main className="page"><section className="panel state-panel" role="status">正在加载数据大屏…</section></main>}>
+      <ScreenApp />
+    </Suspense>
+  }
+  return <App />
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -31,11 +48,7 @@ createRoot(document.getElementById('root')!).render(
       components: { DatePicker: { cellWidth: 32 } },
     }}>
       <QueryClientProvider client={queryClient}>
-        {isAdmin
-          ? <Suspense fallback={<main className="page"><section className="panel state-panel" role="status">正在加载管理端…</section></main>}>
-            <AdminApp />
-          </Suspense>
-          : <App />}
+        <RoutedApp />
       </QueryClientProvider>
     </ConfigProvider>
   </StrictMode>,

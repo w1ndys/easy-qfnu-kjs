@@ -86,6 +86,92 @@ export interface AppContext {
   is_stale: boolean
 }
 
+export interface ScreenBlock {
+  code: string
+  sections: number[]
+  start_time: string
+  end_time: string
+}
+
+export interface ScreenSelectionData {
+  snapshot_id: string
+  term: string
+  synced_at: string
+  coverage_start: string
+  coverage_end: string
+  details_complete: boolean
+  date: string
+  weekday: number
+  block: ScreenBlock
+  campus_id?: string
+  campus_name?: string
+}
+
+export interface ScreenTotals {
+  snapshot_rooms: number
+  rooms_in_scope: number
+  free: number
+  occupied: number
+  composite: number
+  unknown: number
+  missing: number
+  details_unavailable: number
+}
+
+export interface ScreenBuilding {
+  building_id: string
+  campus_id: string
+  campus_name: string
+  building_name: string
+  rooms_in_scope: number
+  free: number
+  occupied: number
+  composite: number
+  unknown: number
+  missing: number
+  details_unavailable: number
+}
+
+export interface ScreenHeatmapCell {
+  date: string
+  weekday: number
+  block: ScreenBlock
+  rooms_in_scope: number
+  free: number
+  occupied: number
+  composite: number
+  unknown: number
+  missing: number
+  occupancy_rate: number | null
+}
+
+export interface ScreenRunSummary {
+  run_id: string
+  state: string
+  phase: string
+  matrices_total: number
+  matrices_done: number
+  details_total: number
+  details_done: number
+  started_at: string
+  updated_at: string
+}
+
+export interface ScreenSummary {
+  selection: ScreenSelectionData
+  totals: ScreenTotals
+  buildings: ScreenBuilding[]
+  heatmap: ScreenHeatmapCell[]
+  run_summary: ScreenRunSummary | null
+}
+
+export interface ScreenFilters {
+  snapshot_id: string
+  date: string
+  block: string
+  campus_id?: string
+}
+
 export interface AdminSession {
   expires_at: string
   csrf_token: string
@@ -268,6 +354,15 @@ export async function readRoomDay(selection: DaySelection, signal: AbortSignal) 
 
 export async function readRoomDetails(selection: DetailSelection, signal: AbortSignal) {
   const response = await get<RoomDetails>(`rooms/details?${new URLSearchParams({ ...selection })}`, signal)
+  return response.data
+}
+
+export async function readScreen(filters: ScreenFilters, signal: AbortSignal) {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(filters)) {
+    if (value) params.set(key, value)
+  }
+  const response = await get<ScreenSummary>(`screen?${params}`, signal)
   return response.data
 }
 
