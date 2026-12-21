@@ -30,6 +30,11 @@ type screenSelectionResponse struct {
 	CampusName      string              `json:"campus_name,omitempty"`
 }
 
+type screenBuildingResponse struct {
+	store.ScreenBuilding
+	BuildingID string `json:"building_id"`
+}
+
 func writeScreenSummary(w http.ResponseWriter, r *http.Request, s *store.Store) {
 	q, ok := parseScreenQuery(r.URL.RawQuery)
 	if !ok {
@@ -47,9 +52,18 @@ func writeScreenSummary(w http.ResponseWriter, r *http.Request, s *store.Store) 
 	if !summary.PublishedAt.IsZero() {
 		syncedAt = summary.PublishedAt.UTC().Format(time.RFC3339)
 	}
+	buildings := make([]screenBuildingResponse, 0, len(summary.Buildings))
+	for _, building := range summary.Buildings {
+		buildings = append(buildings, screenBuildingResponse{
+			ScreenBuilding: building,
+			BuildingID:     encodeBuildingID(building.CampusID, building.SourceBuildingID),
+		})
+	}
 	WriteData(w, summary.SnapshotID, struct {
-		Selection screenSelectionResponse `json:"selection"`
-		Totals    store.ScreenTotals      `json:"totals"`
+		Selection screenSelectionResponse   `json:"selection"`
+		Totals    store.ScreenTotals        `json:"totals"`
+		Buildings []screenBuildingResponse  `json:"buildings"`
+		Heatmap   []store.ScreenHeatmapCell `json:"heatmap"`
 	}{
 		Selection: screenSelectionResponse{
 			SnapshotID:      summary.SnapshotID,
@@ -66,7 +80,9 @@ func writeScreenSummary(w http.ResponseWriter, r *http.Request, s *store.Store) 
 			},
 			CampusID: summary.CampusID, CampusName: summary.CampusName,
 		},
-		Totals: summary.Totals,
+		Totals:    summary.Totals,
+		Buildings: buildings,
+		Heatmap:   summary.Heatmap,
 	})
 }
 
