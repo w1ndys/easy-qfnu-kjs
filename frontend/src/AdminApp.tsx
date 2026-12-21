@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Col, Descriptions, Empty, Flex, Form, Input, Layout, Progress, Row, Space, Spin, Statistic, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Col, Descriptions, Empty, Flex, Form, Input, Layout, Menu, Progress, Row, Space, Spin, Statistic, Table, Tag, Typography } from 'antd'
+import type { ColumnsType } from 'antd/es/table'
 import { useEffect, useState } from 'react'
-import { APIError, adminLogin, adminLogout, adminOverview, adminSession, type AdminOverview, type AdminRun, type AdminSession } from './api'
+import { APIError, adminLogin, adminLogout, adminOverview, adminRun, adminRunErrors, adminRuns, adminSession, type AdminOverview, type AdminRun, type AdminRunDetail, type AdminRunError, type AdminSession } from './api'
 import './admin.css'
 
 const { Content, Header } = Layout
@@ -40,6 +41,24 @@ function percent(done: number, total: number) {
   return Math.min(100, Math.round((done / total) * 100))
 }
 
+function isAdminRoute(path: string) {
+  return path === '/admin' || path === '/admin/runs' || path.startsWith('/admin/runs/')
+}
+
+function useUnauthorizedRedirect(error: unknown) {
+  const client = useQueryClient()
+  useEffect(() => {
+    if (error instanceof APIError && error.status === 401) {
+      client.clear()
+      window.location.replace(loginPath)
+    }
+  }, [error, client])
+}
+
+function errorDescription(error: Error) {
+  return error instanceof APIError ? error.message : '请检查服务连接后重试。'
+}
+
 export default function AdminApp() {
   const path = window.location.pathname
   const session = useQuery({
@@ -50,6 +69,7 @@ export default function AdminApp() {
   useEffect(() => {
     if (path === loginPath && session.isSuccess) window.location.replace('/admin')
     if (path !== loginPath && session.isError) window.location.replace(loginPath)
+    if (path !== loginPath && session.isSuccess && !isAdminRoute(path)) window.location.replace('/admin')
   }, [path, session.isSuccess, session.isError])
 
   if (session.isPending) return <AdminLoading>正在检查登录状态…</AdminLoading>
@@ -57,8 +77,8 @@ export default function AdminApp() {
     if (session.isSuccess) return <AdminLoading>正在进入管理端…</AdminLoading>
     return <AdminLogin />
   }
-  if (session.isError || path !== '/admin') return <AdminLoading>正在前往登录页…</AdminLoading>
-  return <AdminOverviewPage session={session.data} />
+  if (session.isError || !isAdminRoute(path)) return <AdminLoading>正在前往登录页…</AdminLoading>
+  return <AdminConsole session={session.data} path={path} />
 }
 
 function AdminLoading({ children }: { children: string }) {
@@ -108,19 +128,9 @@ function AdminLogin() {
   </Layout>
 }
 
-function AdminOverviewPage({ session }: { session: AdminSession }) {
+function AdminConsole({ session, path }: { session: AdminSession; path: string }) {
   const client = useQueryClient()
   const [loggingOut, setLoggingOut] = useState(false)
-  const overview = useQuery({
-    queryKey: ['admin-overview'],
-    queryFn: ({ signal }) => adminOverview(signal),
-  })
-  useEffect(() => {
-    if (overview.error instanceof APIError && overview.error.status === 401) {
-      client.removeQueries({ queryKey: ['admin-overview'] })
-      window.location.replace(loginPath)
-    }
-  }, [overview.error, client])
   async function logout() {
     setLoggingOut(true)
     try {
@@ -128,35 +138,55 @@ function AdminOverviewPage({ session }: { session: AdminSession }) {
     } catch {
       // An expired session still leaves the admin view.
     }
-    client.removeQueries({ queryKey: ['admin-overview'] })
-    client.removeQueries({ queryKey: ['admin-session'] })
+    client.clear()
     window.location.replace(loginPath)
   }
+  const selected = path === '/admin' ? 'overview' : 'runs'
+  const runID = path.startsWith('/admin/runs/') ? decodeURIComponent(path.slice('/admin/runs/'.length)) : ''
   return <Layout className="admin-layout">
     <Header className="admin-header">
       <div className="admin-header-inner">
-        <Title level={4} className="admin-header-title">曲奇查空教室助手 · 管理端</Title>
+        <Flex align="center" wrap gap="middle" className="admin-header-left">
+          <Title level={4} className="admin-header-title">曲奇查空教室助手 · 管理端</Title>
+          <Menu mode="horizontal" selectedKeys={[selected]} className="admin-nav" items={[
+            { key: 'overview', label: '总览' },
+            { key: 'runs', label: '运行记录' },
+          ]} onClick={({ key }) => window.location.assign(key === 'overview' ? '/admin' : '/admin/runs')} />
+        </Flex>
         <Space wrap>
           <Text type="secondary" className="admin-session-time">登录有效至 {formatShanghai(session.expires_at)}（北京时间）</Text>
-          <Button onClick={() => void overview.refetch()} loading={overview.isFetching}>刷新</Button>
           <Button onClick={() => void logout()} loading={loggingOut}>退出登录</Button>
         </Space>
       </div>
     </Header>
     <Content className="admin-content">
-      <Flex align="baseline" justify="space-between" wrap gap="small" className="admin-page-heading">
-        <Title level={2} className="admin-page-title">运行总览</Title>
-        <Text type="secondary">只读查看当前快照与最近同步状态</Text>
-      </Flex>
-      {overview.isPending && <Card><Flex align="center" gap="small" role="status"><Spin size="small" /> <Text>正在读取总览…</Text></Flex></Card>}
-      {overview.isError && !(overview.error instanceof APIError && overview.error.status === 401) && <Card>
-        <Alert showIcon type="error" title="读取总览失败"
-          description={overview.error instanceof APIError ? overview.error.message : '请检查服务连接后重试。'}
-          action={<Button onClick={() => void overview.refetch()}>重试</Button>} />
-      </Card>}
-      {overview.isSuccess && <OverviewData overview={overview.data} />}
+      {path === '/admin' && <AdminOverviewPage />}
+      {path === '/admin/runs' && <AdminRunsPage />}
+      {runID && <AdminRunDetailPage runID={runID} />}
     </Content>
   </Layout>
+}
+
+function AdminOverviewPage() {
+  const overview = useQuery({
+    queryKey: ['admin-overview'],
+    queryFn: ({ signal }) => adminOverview(signal),
+  })
+  useUnauthorizedRedirect(overview.error)
+  return <>
+    <Flex align="baseline" justify="space-between" wrap gap="small" className="admin-page-heading">
+      <Title level={2} className="admin-page-title">运行总览</Title>
+      <Space>
+        <Button onClick={() => void overview.refetch()} loading={overview.isFetching}>刷新</Button>
+      </Space>
+    </Flex>
+    {overview.isPending && <Card><Flex align="center" gap="small" role="status"><Spin size="small" /> <Text>正在读取总览…</Text></Flex></Card>}
+    {overview.isError && !(overview.error instanceof APIError && overview.error.status === 401) && <Card>
+      <Alert showIcon type="error" title="读取总览失败" description={errorDescription(overview.error)}
+        action={<Button onClick={() => void overview.refetch()}>重试</Button>} />
+    </Card>}
+    {overview.isSuccess && <OverviewData overview={overview.data} />}
+  </>
 }
 
 function OverviewData({ overview }: { overview: AdminOverview }) {
@@ -177,17 +207,17 @@ function OverviewData({ overview }: { overview: AdminOverview }) {
     </Col>
     <Col xs={24} xl={13}>
       <Card className="admin-card" title="最近同步"
-        extra={run && <Tag color={runStateColor(run.state)}>{runStateLabel(run.state)}</Tag>}>
+        extra={run && <Space>
+          <Tag color={runStateColor(run.state)}>{runStateLabel(run.state)}</Tag>
+          <Button type="link" size="small" onClick={() => window.location.assign(`/admin/runs/${run.id}`)}>查看详情</Button>
+        </Space>}>
         {run ? <AdminRunFacts run={run} /> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无同步记录" />}
       </Card>
     </Col>
     <Col xs={24}>
       <Card className="admin-card" title="定时同步">
         <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={[
-          {
-            key: 'state', label: '计划状态',
-            children: <Tag color={overview.sync_enabled ? 'success' : 'default'}>{overview.sync_enabled ? '已开启' : '未开启'}</Tag>,
-          },
+          { key: 'state', label: '计划状态', children: <Tag color={overview.sync_enabled ? 'success' : 'default'}>{overview.sync_enabled ? '已开启' : '未开启'}</Tag> },
           ...(overview.sync_enabled && overview.next_sync_at
             ? [{ key: 'next', label: '下次计划', children: `${formatShanghai(overview.next_sync_at)}（北京时间）` }]
             : []),
@@ -197,17 +227,8 @@ function OverviewData({ overview }: { overview: AdminOverview }) {
   </Row>
 }
 
-function AdminRunFacts({ run }: { run: AdminRun }) {
-  const runDetails = [
-    { key: 'id', label: '运行编号', children: <Text code copyable>{run.id}</Text> },
-    { key: 'trigger', label: '触发方式', children: run.trigger },
-    { key: 'phase', label: '当前阶段', children: run.phase },
-    { key: 'started', label: '开始时间', children: `${formatShanghai(run.started_at)}（北京时间）` },
-    ...(run.finished_at ? [{ key: 'finished', label: '结束时间', children: `${formatShanghai(run.finished_at)}（北京时间）` }] : []),
-    ...(run.error_code ? [{ key: 'error', label: '错误码', children: run.error_code }] : []),
-  ]
+function RunStats({ run }: { run: AdminRun }) {
   return <>
-    <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }} items={runDetails} />
     <Row gutter={[12, 12]} className="admin-run-stats">
       <Col xs={8}>
         <Statistic title="矩阵进度" value={run.matrices_done} suffix={`/ ${run.matrices_total}`} />
@@ -227,5 +248,155 @@ function AdminRunFacts({ run }: { run: AdminRun }) {
       <Text type="secondary">详情</Text>
       <Progress percent={percent(run.details_done, run.details_total)} size="small" showInfo={false} />
     </div>
+  </>
+}
+
+function AdminRunFacts({ run }: { run: AdminRun }) {
+  const runDetails = [
+    { key: 'id', label: '运行编号', children: <Text code copyable>{run.id}</Text> },
+    { key: 'trigger', label: '触发方式', children: run.trigger },
+    { key: 'phase', label: '当前阶段', children: run.phase },
+    { key: 'started', label: '开始时间', children: `${formatShanghai(run.started_at)}（北京时间）` },
+    ...(run.finished_at ? [{ key: 'finished', label: '结束时间', children: `${formatShanghai(run.finished_at)}（北京时间）` }] : []),
+    ...(run.error_code ? [{ key: 'error', label: '错误码', children: run.error_code }] : []),
+  ]
+  return <>
+    <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }} items={runDetails} />
+    <RunStats run={run} />
+  </>
+}
+
+function AdminRunsPage() {
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+  const runs = useQuery({
+    queryKey: ['admin-runs', page, pageSize],
+    queryFn: ({ signal }) => adminRuns(page, pageSize, signal),
+  })
+  useUnauthorizedRedirect(runs.error)
+  const columns: ColumnsType<AdminRun> = [
+    { title: '状态', dataIndex: 'state', width: 100, render: (state: string) => <Tag color={runStateColor(state)}>{runStateLabel(state)}</Tag> },
+    { title: '阶段', dataIndex: 'phase', width: 110 },
+    { title: '触发', dataIndex: 'trigger', width: 80 },
+    { title: '运行编号', dataIndex: 'id', width: 170, render: (id: string) => <a href={`/admin/runs/${id}`}>{id.slice(0, 8)}…{id.slice(-4)}</a> },
+    { title: '开始时间', dataIndex: 'started_at', width: 160, render: (value: string) => formatShanghai(value) },
+    { title: '结束时间', dataIndex: 'finished_at', width: 160, render: (value: string | null) => value ? formatShanghai(value) : '—' },
+    { title: '矩阵进度', width: 110, render: (_: unknown, run: AdminRun) => `${run.matrices_done} / ${run.matrices_total}` },
+    { title: '详情进度', width: 170, render: (_: unknown, run: AdminRun) => `${run.details_done} / ${run.details_total}（失败 ${run.details_failed}）` },
+    { title: '错误码', dataIndex: 'error_code', width: 180, render: (value: string | null) => value ?? '—' },
+  ]
+  return <>
+    <Flex align="baseline" justify="space-between" wrap gap="small" className="admin-page-heading">
+      <Title level={2} className="admin-page-title">运行记录</Title>
+      <Button onClick={() => void runs.refetch()} loading={runs.isFetching}>刷新</Button>
+    </Flex>
+    {runs.isError && !(runs.error instanceof APIError && runs.error.status === 401) && <Card><Alert showIcon type="error" title="读取运行记录失败"
+      description={errorDescription(runs.error)} action={<Button onClick={() => void runs.refetch()}>重试</Button>} /></Card>}
+    <Card className="admin-card admin-table-card">
+      <Table<AdminRun> rowKey="id" columns={columns} dataSource={runs.data?.items ?? []} loading={runs.isFetching}
+        scroll={{ x: 1080 }}
+        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无运行记录" /> }}
+        pagination={{
+          current: page, pageSize, total: runs.data?.total ?? 0, showSizeChanger: true,
+          pageSizeOptions: [10, 20, 50, 100], showTotal: (total) => `共 ${total} 条`,
+          onChange: (nextPage, nextSize) => {
+            if (nextSize !== pageSize) {
+              setPageSize(nextSize)
+              setPage(1)
+            } else {
+              setPage(nextPage)
+            }
+          },
+        }} />
+    </Card>
+  </>
+}
+
+function AdminRunDetailPage({ runID }: { runID: string }) {
+  const run = useQuery({
+    queryKey: ['admin-run', runID],
+    queryFn: ({ signal }) => adminRun(runID, signal),
+  })
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+  const errors = useQuery({
+    queryKey: ['admin-run-errors', runID, page, pageSize],
+    queryFn: ({ signal }) => adminRunErrors(runID, page, pageSize, signal),
+    enabled: run.isSuccess,
+  })
+  useUnauthorizedRedirect(run.error)
+  useUnauthorizedRedirect(errors.error)
+  const missing = run.error instanceof APIError && run.error.status === 404
+  const errorColumns: ColumnsType<AdminRunError> = [
+    { title: '阶段', dataIndex: 'phase', width: 100 },
+    { title: '校区', dataIndex: 'campus_id', width: 90, render: (value: string | null) => value ?? '—' },
+    { title: '教学楼', dataIndex: 'building_id', width: 100, render: (value: string | null) => value ?? '—' },
+    { title: '周次', dataIndex: 'week', width: 70, render: (value: number | null) => value ?? '—' },
+    { title: '观测 ID', dataIndex: 'observation_id', width: 110, render: (value: number | null) => value ?? '—' },
+    { title: '错误码', dataIndex: 'code', width: 200, render: (value: string) => <Text code>{value}</Text> },
+    { title: '时间', dataIndex: 'created_at', width: 160, render: (value: string) => formatShanghai(value) },
+  ]
+  return <>
+    <Button type="link" className="admin-back" onClick={() => window.location.assign('/admin/runs')}>← 返回运行记录</Button>
+    <Flex align="baseline" justify="space-between" wrap gap="small" className="admin-page-heading">
+      <Title level={2} className="admin-page-title">运行详情</Title>
+      <Button onClick={() => { void run.refetch(); if (run.isSuccess) void errors.refetch() }} loading={run.isFetching || errors.isFetching}>刷新</Button>
+    </Flex>
+    {run.isPending && <Card><Flex align="center" gap="small" role="status"><Spin size="small" /> <Text>正在读取运行详情…</Text></Flex></Card>}
+    {run.isError && (missing
+      ? <Card><Alert showIcon type="warning" title="运行记录不存在" description="请返回运行记录列表查看其他记录。"
+        action={<Button onClick={() => window.location.assign('/admin/runs')}>返回列表</Button>} /></Card>
+      : !(run.error instanceof APIError && run.error.status === 401) && <Card>
+        <Alert showIcon type="error" title="读取运行详情失败" description={errorDescription(run.error)}
+          action={<Button onClick={() => void run.refetch()}>重试</Button>} />
+      </Card>)}
+    {run.isSuccess && <Flex vertical gap="middle">
+      <Card className="admin-card" title="运行信息"
+        extra={<Tag color={runStateColor(run.data.state)}>{runStateLabel(run.data.state)}</Tag>}>
+        <AdminRunDetailFacts run={run.data} />
+      </Card>
+      <Card className="admin-card admin-table-card" title="错误记录"
+        extra={<Text type="secondary">共 {errors.data?.total ?? 0} 条</Text>}>
+        {errors.isError && !(errors.error instanceof APIError && errors.error.status === 401) && <div className="admin-table-error">
+          <Alert showIcon type="error" title="读取错误记录失败" description={errorDescription(errors.error)}
+            action={<Button onClick={() => void errors.refetch()}>重试</Button>} />
+        </div>}
+        <Table<AdminRunError> rowKey="id" columns={errorColumns} dataSource={errors.data?.items ?? []} loading={errors.isFetching}
+          scroll={{ x: 830 }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无错误记录" /> }}
+          pagination={{
+            current: page, pageSize, total: errors.data?.total ?? 0, showSizeChanger: true,
+            pageSizeOptions: [10, 20, 50, 100], showTotal: (total) => `共 ${total} 条`,
+            onChange: (nextPage, nextSize) => {
+              if (nextSize !== pageSize) {
+                setPageSize(nextSize)
+                setPage(1)
+              } else {
+                setPage(nextPage)
+              }
+            },
+          }} />
+      </Card>
+    </Flex>}
+  </>
+}
+
+function AdminRunDetailFacts({ run }: { run: AdminRunDetail }) {
+  const details = [
+    { key: 'id', label: '运行编号', children: <Text code copyable>{run.id}</Text> },
+    { key: 'trigger', label: '触发方式', children: run.trigger },
+    { key: 'state', label: '状态', children: <Tag color={runStateColor(run.state)}>{runStateLabel(run.state)}</Tag> },
+    { key: 'phase', label: '当前阶段', children: run.phase },
+    { key: 'term', label: '学期', children: run.term ?? '—' },
+    { key: 'buildings', label: '同步范围', children: run.buildings.length > 0 ? run.buildings.join('、') : '全部楼栋' },
+    { key: 'partial', label: '允许部分发布', children: run.allow_partial ? '是' : '否' },
+    { key: 'cancel', label: '取消请求', children: run.cancel_requested ? '已请求' : '未请求' },
+    { key: 'started', label: '开始时间', children: `${formatShanghai(run.started_at)}（北京时间）` },
+    { key: 'finished', label: '结束时间', children: run.finished_at ? `${formatShanghai(run.finished_at)}（北京时间）` : '—' },
+    { key: 'error', label: '错误码', children: run.error_code ?? '—' },
+  ]
+  return <>
+    <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }} items={details} />
+    <RunStats run={run} />
   </>
 }

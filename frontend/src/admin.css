@@ -62,6 +62,13 @@
   margin: 0 !important;
   color: var(--text) !important;
 }
+.admin-header-left { flex: 1 1 auto; }
+.admin-nav {
+  min-width: 170px;
+  background: transparent !important;
+  border-bottom: 0 !important;
+}
+.admin-nav.ant-menu-horizontal { border-bottom: 0; }
 
 .admin-session-time {
   font-size: 0.78rem;
@@ -72,6 +79,7 @@
   max-width: 1200px;
   margin: 0 auto;
   padding: 24px;
+  min-width: 0;
 }
 
 .admin-page-heading {
@@ -87,6 +95,9 @@
   font-weight: 600;
 }
 .admin-card .ant-descriptions-item-label { white-space: nowrap; }
+.admin-table-card .ant-card-body { padding: 0; }
+.admin-table-error { padding: 16px; }
+.admin-back { padding-inline: 0; margin-bottom: 4px; }
 
 .admin-run-stats {
   margin-top: 16px;

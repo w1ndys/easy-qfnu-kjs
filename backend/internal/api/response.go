@@ -56,6 +56,7 @@ const (
 	DateOutOfCoverage  ErrorCode = "date_out_of_coverage"
 	InvalidBlock       ErrorCode = "invalid_block"
 	InvalidBlockRange  ErrorCode = "invalid_block_range"
+	RunNotFound        ErrorCode = "run_not_found"
 	InvalidCredentials ErrorCode = "invalid_credentials"
 	Unauthorized       ErrorCode = "unauthorized"
 	Forbidden          ErrorCode = "forbidden"
@@ -75,6 +76,7 @@ var publicErrors = map[ErrorCode]struct {
 	DateOutOfCoverage:  {http.StatusUnprocessableEntity, "查询日期超出数据覆盖范围"},
 	InvalidBlock:       {http.StatusUnprocessableEntity, "所选大节不适用于该日期"},
 	InvalidBlockRange:  {http.StatusUnprocessableEntity, "起始大节不能晚于终止大节"},
+	RunNotFound:        {http.StatusNotFound, "未找到指定的运行记录"},
 	InvalidCredentials: {http.StatusUnauthorized, "登录失败"},
 	Unauthorized:       {http.StatusUnauthorized, "请先登录"},
 	Forbidden:          {http.StatusForbidden, "请求校验失败"},
