@@ -1,0 +1,12 @@
+[Unit]
+Description=Back up the easy-qfnu-kjs PostgreSQL database
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=kjs
+SupplementaryGroups=docker
+Environment=KJS_ENV_FILE=/opt/easy-qfnu-kjs/deploy/.env.production
+Environment=KJS_BACKUP_DIR=/var/backups/easy-qfnu-kjs
+ExecStart=/opt/easy-qfnu-kjs/deploy/backup/backup.sh

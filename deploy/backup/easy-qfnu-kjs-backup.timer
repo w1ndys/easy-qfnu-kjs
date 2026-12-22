@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily easy-qfnu-kjs PostgreSQL backup
+
+[Timer]
+OnCalendar=*-*-* 04:45:00 Asia/Shanghai
+Persistent=true
+RandomizedDelaySec=5m
+AccuracySec=1m
+
+[Install]
+WantedBy=timers.target
