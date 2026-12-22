@@ -4,6 +4,8 @@
 backend/bin/
 *.test
 coverage.out
+__pycache__/
+*.pyc
 .DS_Store
 .local/
 node_modules/**

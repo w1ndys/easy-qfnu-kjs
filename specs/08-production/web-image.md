@@ -32,7 +32,7 @@ IMAGE_TAG="sha-$(git rev-parse --short=12 HEAD)" task image-web
 - `/api/` 使用 `^~` 优先转发到 `backend:8080`，不拦截后端错误，也不回退成首页。
 - `/healthz` 与 `/readyz` 转发到后端；`/nginx-health` 只返回 Nginx 本地 `ok`。
 - 使用 Docker 内置 DNS `127.0.0.11` 与变量 upstream，使配置检查和无后端容器启动不依赖启动时解析 `backend`。
-- 转发 Host、真实来源地址、X-Forwarded-For 与 X-Forwarded-Proto；后端仍须显式配置受信代理。
+- 使用 `$http_host` 转发含非标准端口的原始 Host，并转发真实来源地址、X-Forwarded-For 与 X-Forwarded-Proto；后端仍须显式配置受信代理。
 
 ## 验收
 
