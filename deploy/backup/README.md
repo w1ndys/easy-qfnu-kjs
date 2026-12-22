@@ -46,4 +46,21 @@ KJS_BACKUP_MAX_AGE_HOURS=26 \
 
 部署前按实际路径、用户和 Docker 组修改模板。timer 每天 Asia/Shanghai 04:45 运行并启用 `Persistent=true`。仓库只提供模板，不会自动安装、启用或启动 timer。
 
-备份目录不要与部署秘密文件放在同一位置。恢复流程与隔离恢复演练在后续任务实现。
+备份目录不要与部署秘密文件放在同一位置。
+
+## 恢复
+
+`restore.sh` 只接受显式目标，必须同时提供 `--project`、`--database` 和完全匹配的 `--confirm PROJECT:DB`。目标数据库必须已经存在；脚本不会自动创建或删除数据库、Compose 项目或卷。默认拒绝目标项目名 `easy-qfnu-kjs`，生产项目恢复还必须显式设置 `KJS_RESTORE_ALLOW_PRODUCTION=YES`。
+
+恢复前验证归档、`.sha256` 和 `.ok` 一致；恢复使用 `pg_restore --clean --if-exists --no-owner --no-privileges --single-transaction`，失败回滚且不会报告成功。
+
+```sh
+KJS_ENV_FILE=/opt/easy-qfnu-kjs/deploy/.env.production \
+/opt/easy-qfnu-kjs/deploy/backup/restore.sh \
+  --backup /var/backups/easy-qfnu-kjs/kjs-YYYYMMDDTHHMMSSZ.dump \
+  --project kjs-restore-drill \
+  --database kjs \
+  --confirm kjs-restore-drill:kjs
+```
+
+数据库归档不包含部署秘密。目标环境仍需单独提供并核对数据库连接、管理员身份与会话秘密、教务凭据、OCR、代理和业务配置；更换 `SESSION_SECRET` 或管理员身份会使归档中的旧会话失效，需要重新登录。生产恢复前应先停止写入服务，并另行完成确认与回退方案。
