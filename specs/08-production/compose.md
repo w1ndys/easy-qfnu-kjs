@@ -35,6 +35,8 @@
 
 生产使用时复制为 `deploy/.env.production` 并限制文件权限。`ADMIN_COOKIE_SECURE` 默认建议 `true`；仅显式隔离的本机 HTTP 演练可临时设为 `false`。实际秘密不提交到 Git，也不进入镜像。
 
+需要由 Nginx 直接终止 TLS 时，可叠加 `deploy/compose.tls.yaml`，只发布 `HTTPS_PORT` 并使用挂载证书；也可由外层代理终止 TLS。两条路径的配置约束见 `deploy/tls/README.md`。
+
 ```sh
 cp deploy/production.env.example deploy/.env.production
 chmod 600 deploy/.env.production
