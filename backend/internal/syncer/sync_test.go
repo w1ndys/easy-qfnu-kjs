@@ -178,6 +178,10 @@ func TestFullSyncPublicationAndFailureIsolation(t *testing.T) {
 	if active(t, s) != partialID || scalar(t, s, "SELECT count(*) FROM observations WHERE snapshot_id=$1", partialID) != 49 {
 		t.Fatal("cleanup damaged active snapshot")
 	}
+	if scalar(t, s, "SELECT count(*) FROM snapshots WHERE id<>$1", partialID) != 0 ||
+		scalar(t, s, "SELECT count(*) FROM observations WHERE snapshot_id<>$1", partialID) != 0 {
+		t.Fatal("cleanup retained expired snapshots")
+	}
 }
 func TestCancelMutualExclusionAndRestart(t *testing.T) {
 	s := testdb.Open(t)
