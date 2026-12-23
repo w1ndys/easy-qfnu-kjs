@@ -273,6 +273,7 @@ class Collector:
         path,
         requested,
         sent_at,
+        started_epoch,
         status,
         body,
         transport_error,
@@ -321,7 +322,7 @@ class Collector:
             "path": path,
             "requested_snapshot": requested or "",
             "served_snapshot": meta_snapshot or requested or "",
-            "started_epoch": time.time(),
+            "started_epoch": started_epoch,
             "elapsed_ms": elapsed_ms,
             "status": status,
             "error_code": error_code,
@@ -345,7 +346,7 @@ class UserWorker(threading.Thread):
             task = self.work_queue.get()
             if task is None:
                 break
-            endpoint, path, requested, sent_at = task
+            endpoint, path, requested, sent_at, started_epoch = task
             status, body, transport_error = self.client.get(path)
             self.collector.record(
                 self.worker_id,
@@ -353,6 +354,7 @@ class UserWorker(threading.Thread):
                 path,
                 requested,
                 sent_at,
+                started_epoch,
                 status,
                 body,
                 transport_error,
@@ -383,6 +385,32 @@ def build_report(args, workload, collector, started, finished, planned):
         first_requests.setdefault(sample["endpoint"], round(sample["elapsed_ms"], 3))
 
     categories = collections.Counter(item["category"] for item in samples)
+    per_second = []
+    if samples:
+        first_epoch = min(item["started_epoch"] for item in samples)
+        buckets = collections.defaultdict(list)
+        for sample in samples:
+            buckets[int(sample["started_epoch"] - first_epoch)].append(sample)
+        for second in sorted(buckets):
+            items = buckets[second]
+            per_second.append(
+                {
+                    "second": second,
+                    "count": len(items),
+                    "p95_ms": percentile(
+                        [item["elapsed_ms"] for item in items], 0.95
+                    ),
+                    "rate_limited": sum(
+                        item["category"] == "rate_limited" for item in items
+                    ),
+                    "business_4xx": sum(
+                        item["category"] == "business_4xx" for item in items
+                    ),
+                    "unexpected": sum(
+                        item["category"] == "unexpected" for item in items
+                    ),
+                }
+            )
     non_screen = [
         sample for sample in samples if sample["endpoint"] != "screen"
     ]
@@ -425,6 +453,7 @@ def build_report(args, workload, collector, started, finished, planned):
         "screen_p95_ms": screen_p95,
         "unexpected_error_rate": round(unexpected_rate, 6),
         "categories": dict(sorted(categories.items())),
+        "per_second": per_second,
         "endpoints": endpoint_summary,
         "by_snapshot": snapshot_summary,
         "slowest_requests": [
@@ -484,8 +513,9 @@ def main():
             time.sleep(wait)
         endpoint = choose_endpoint(number)
         path, requested = workload.request_path(endpoint, number)
+        sent_at = time.monotonic()
         work_queues[number % args.users].put(
-            (endpoint, path, requested, time.monotonic())
+            (endpoint, path, requested, sent_at, time.time())
         )
     for work_queue in work_queues:
         work_queue.put(None)
