@@ -176,6 +176,10 @@ capture_database_metadata() {
         >"$result_dir/index-sizes.tsv"
     psql_db "SELECT xact_commit, xact_rollback, deadlocks, temp_files, temp_bytes, blks_read, blks_hit FROM pg_stat_database WHERE datname=current_database()" \
         >"$result_dir/db-stats-before.tsv"
+    psql_db "SELECT row_to_json(c) FROM pg_stat_checkpointer c" \
+        >"$result_dir/checkpointer-before.json"
+    psql_db "SELECT relname, n_ins_since_vacuum, COALESCE(last_vacuum::text,''), COALESCE(last_autovacuum::text,''), COALESCE(last_analyze::text,''), COALESCE(last_autoanalyze::text,'') FROM pg_stat_user_tables WHERE relname='observations'" \
+        >"$result_dir/autovacuum-before.tsv"
 }
 
 mutate_fixture() {
@@ -345,7 +349,7 @@ rows = []
 with open(sys.argv[1], encoding="utf-8") as handle:
     for line in handle:
         fields = line.strip().split("\t")
-        if len(fields) == 6:
+        if len(fields) == 8:
             rows.append([int(float(value)) for value in fields])
 
 if rows:
@@ -358,6 +362,8 @@ if rows:
         "lock_wait_max_queries": max(row[3] for row in rows),
         "not_granted_locks_max": max(row[4] for row in rows),
         "io_wait_samples": sum(1 for row in rows if row[5] > 0),
+        "autovacuum_active_samples": sum(1 for row in rows if row[6] > 0),
+        "cleanup_active_samples": sum(1 for row in rows if row[7] > 0),
     }
 else:
     summary = {"samples": 0}
@@ -418,7 +424,9 @@ run_performance_phase() {
                            count(*) FILTER (WHERE application_name='kjs_load' AND state='active'),
                            count(*) FILTER (WHERE wait_event_type='Lock'),
                            (SELECT count(*) FROM pg_locks WHERE NOT granted),
-                           count(*) FILTER (WHERE application_name='kjs_load' AND wait_event_type='IO')
+                           count(*) FILTER (WHERE application_name='kjs_load' AND wait_event_type='IO'),
+                           count(*) FILTER (WHERE backend_type='autovacuum worker' AND state='active'),
+                           count(*) FILTER (WHERE application_name='kjs_load' AND state='active' AND ltrim(query) ILIKE 'WITH victims%')
                     FROM pg_stat_activity
                     WHERE datname=current_database()" \
                 2>/dev/null || true
@@ -453,6 +461,10 @@ run_performance_phase() {
         >"$result_dir/runs-after-perf.tsv"
     psql_db "SELECT xact_commit, xact_rollback, deadlocks, temp_files, temp_bytes, blks_read, blks_hit FROM pg_stat_database WHERE datname=current_database()" \
         >"$result_dir/db-stats-after.tsv"
+    psql_db "SELECT row_to_json(c) FROM pg_stat_checkpointer c" \
+        >"$result_dir/checkpointer-after.json"
+    psql_db "SELECT relname, n_ins_since_vacuum, COALESCE(last_vacuum::text,''), COALESCE(last_autovacuum::text,''), COALESCE(last_analyze::text,''), COALESCE(last_autoanalyze::text,'') FROM pg_stat_user_tables WHERE relname='observations'" \
+        >"$result_dir/autovacuum-after.tsv"
     summarize_activity
     capture_plans "$sid" "$date"
 
