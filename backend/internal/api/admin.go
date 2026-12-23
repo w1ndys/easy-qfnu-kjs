@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -88,7 +89,7 @@ func (h *adminHandler) configured() bool {
 
 func (h *adminHandler) login(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !sameOrigin(r) {
+	if !h.sameOrigin(r) {
 		WriteError(w, Forbidden)
 		return
 	}
@@ -152,7 +153,7 @@ func (h *adminHandler) session(w http.ResponseWriter, r *http.Request) {
 
 func (h *adminHandler) logout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !sameOrigin(r) {
+	if !h.sameOrigin(r) {
 		WriteError(w, Forbidden)
 		return
 	}
@@ -320,7 +321,7 @@ func (h *adminHandler) getConfig(w http.ResponseWriter, r *http.Request) {
 
 func (h *adminHandler) updateConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !sameOrigin(r) {
+	if !h.sameOrigin(r) {
 		WriteError(w, Forbidden)
 		return
 	}
@@ -466,7 +467,7 @@ func (h *adminHandler) runErrors(w http.ResponseWriter, r *http.Request) {
 
 func (h *adminHandler) startRun(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !sameOrigin(r) {
+	if !h.sameOrigin(r) {
 		WriteError(w, Forbidden)
 		return
 	}
@@ -509,7 +510,7 @@ func (h *adminHandler) startRun(w http.ResponseWriter, r *http.Request) {
 
 func (h *adminHandler) cancelRun(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !sameOrigin(r) {
+	if !h.sameOrigin(r) {
 		WriteError(w, Forbidden)
 		return
 	}
@@ -659,16 +660,43 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func sameOrigin(r *http.Request) bool {
+func (h *adminHandler) sameOrigin(r *http.Request) bool {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {
 		return true
 	}
 	parsed, err := url.Parse(origin)
-	if err != nil || parsed.Host == "" {
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return false
 	}
-	return strings.EqualFold(parsed.Host, r.Host)
+	return strings.EqualFold(parsed.Host, r.Host) &&
+		strings.EqualFold(parsed.Scheme, h.requestScheme(r))
+}
+
+func (h *adminHandler) requestScheme(r *http.Request) string {
+	if r.TLS != nil {
+		return "https"
+	}
+	if !h.trustedProxy(r.RemoteAddr) {
+		return "http"
+	}
+	proto := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]))
+	if proto == "http" || proto == "https" {
+		return proto
+	}
+	return "http"
+}
+
+func (h *adminHandler) trustedProxy(remote string) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(remote))
+	if err != nil {
+		host = strings.TrimSpace(remote)
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	return h.loginLimiter.isTrusted(addr.Unmap())
 }
 
 func decodeAdminJSON(w http.ResponseWriter, r *http.Request, dst any) bool {

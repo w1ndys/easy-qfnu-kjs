@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -154,6 +155,48 @@ func TestAdminSecureCookie(t *testing.T) {
 	if len(cookies) != 1 || !cookies[0].Secure {
 		t.Fatalf("secure cookie = %+v", cookies)
 	}
+}
+
+func TestAdminHTTPSOriginAndSecureCookie(t *testing.T) {
+	s := testdb.Open(t)
+	cfg := adminTestConfig(t)
+	cfg.CookieSecure = true
+	cfg.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	mux := http.NewServeMux()
+	RegisterAdminRoutes(mux, s, cfg)
+
+	request := func(remote, proto, origin string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/session",
+			strings.NewReader(`{"username":"admin","password":"secret-pass"}`))
+		req.Host = "admin.local"
+		req.RemoteAddr = remote
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", origin)
+		if proto != "" {
+			req.Header.Set("X-Forwarded-Proto", proto)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		return w
+	}
+
+	w := request("10.0.0.2:4321", "https", "https://admin.local")
+	_, _ = readResponse(t, w, http.StatusOK)
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || !cookies[0].Secure {
+		t.Fatalf("secure cookie = %+v", cookies)
+	}
+	assertErrorCode := func(w *httptest.ResponseRecorder) {
+		t.Helper()
+		body, _ := readResponse(t, w, http.StatusForbidden)
+		if body["error"].(map[string]any)["code"] != string(Forbidden) {
+			t.Fatalf("origin rejection = %v", body)
+		}
+	}
+	assertErrorCode(request("10.0.0.2:4321", "https", "http://admin.local"))
+	assertErrorCode(request("10.0.0.2:4321", "https", "https://evil.example"))
+	assertErrorCode(request("203.0.113.9:4321", "https", "https://admin.local"))
 }
 
 func TestAdminLoginThrottle(t *testing.T) {
