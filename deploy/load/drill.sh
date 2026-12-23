@@ -168,7 +168,7 @@ capture_environment() {
 
 capture_database_metadata() {
     psql_db "SELECT version()" >"$result_dir/db-version.txt"
-    psql_db "SELECT name, setting, COALESCE(unit, '') FROM pg_settings WHERE name IN ('max_connections','shared_buffers','work_mem','maintenance_work_mem','effective_cache_size','random_page_cost','max_parallel_workers_per_gather') ORDER BY name" \
+    psql_db "SELECT name, setting, COALESCE(unit, '') FROM pg_settings WHERE name IN ('max_connections','shared_buffers','work_mem','maintenance_work_mem','effective_cache_size','random_page_cost','max_parallel_workers_per_gather','max_wal_size','checkpoint_timeout','checkpoint_completion_target') ORDER BY name" \
         >"$result_dir/db-settings.tsv"
     psql_db "SELECT c.relname, pg_size_pretty(pg_relation_size(c.oid)), pg_size_pretty(pg_total_relation_size(c.oid)) FROM pg_class c WHERE c.relname IN ('observations','cell_details','snapshot_rooms','snapshot_blocks','matrix_jobs','sync_runs','sync_errors','room_query_events') ORDER BY c.relname" \
         >"$result_dir/table-sizes.tsv"
