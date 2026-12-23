@@ -20,7 +20,8 @@
 - 后端：scratch 镜像没有 shell/curl，使用 `/app/kjs probe http://127.0.0.1:8080/readyz`，同时验证本地 HTTP 与数据库连接。
 - Web：镜像内 BusyBox `wget` 检查 `/nginx-health`。
 - Web 等待后端健康，后端等待数据库健康。
-- 三项服务均 `restart: unless-stopped`，设置 CPU/内存上限；JSON 日志单文件 10MB、保留 5 份。
+- 三项服务均 `restart: unless-stopped`；默认上限为 DB 2 CPU/2 GiB、后端 1.5 CPU/1 GiB、Web 0.5 CPU/256 MiB，JSON 日志单文件 10MB、保留 5 份。
+- PostgreSQL 使用 512MB `shared_buffers`、1536MB `effective_cache_size`、4GB `max_wal_size` 和 15 分钟检查点；autovacuum 使用 10ms/100 的限速。观测表的插入型 autovacuum 关闭并降低统计采样目标，常规 vacuum 与自动分析保留。
 - 后端停止宽限为 30 秒，给正在运行的同步和 HTTP 关闭留出时间。
 
 ## 环境样例
