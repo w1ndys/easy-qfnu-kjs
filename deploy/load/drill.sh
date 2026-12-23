@@ -132,7 +132,7 @@ SYNC_CRON=0 3 * * *
 SYNC_TIMEOUT=30m
 SYNC_ALLOW_PARTIAL=false
 SYNC_BUILDINGS=
-SNAPSHOT_RETENTION=2s
+SNAPSHOT_RETENTION=24h
 ROOM_QUERY_RETENTION=2160h
 PUBLIC_STALE_AFTER=168h
 PUBLIC_RATE_LIMIT_PER_MINUTE=1800
@@ -461,14 +461,70 @@ run_performance_phase() {
         return 1
     fi
     if (( sync_cycles >= 2 )); then
-        if [[ "$(psql_db "SELECT count(*) FROM snapshots WHERE id='$initial_sid'")" != "0" ]]; then
-            echo "retention cleanup did not remove the initial superseded snapshot" >&2
+        if [[ "$(psql_db "SELECT count(*) FROM snapshots WHERE id='$initial_sid'")" != "1" ]]; then
+            echo "performance phase unexpectedly removed a superseded snapshot" >&2
+            return 1
+        fi
+        if [[ "$(jq '.by_snapshot | length' "$result_dir/perf.json")" -lt 3 ]]; then
+            echo "performance phase did not observe both snapshot switches" >&2
             return 1
         fi
     fi
+    curl -fsS "$base_url/api/v1/catalog?snapshot_id=$initial_sid" >/dev/null
     curl -fsS "$base_url/api/v1/catalog?snapshot_id=$sid" >/dev/null
     if [[ "$load_rc" -ne 0 ]]; then
         echo "load target failed; inspect $result_dir/perf.json" >&2
+        return 1
+    fi
+}
+
+run_cleanup_phase() {
+    local previous_active old_ids changed_sync
+    local load_pid probe_rc
+    local old_count
+    old_count=$(psql_db "SELECT count(*) FROM snapshots WHERE state='superseded' AND replaced_at < now()-interval '2 seconds'")
+    if [[ "$old_count" == "0" ]]; then
+        compose exec -T backend /app/kjs sync once >"$result_dir/cleanup-warmup.log" 2>&1
+        sleep 3
+    fi
+    previous_active=$(context_snapshot)
+    old_ids=$(psql_db "SELECT id FROM snapshots WHERE state='superseded' AND replaced_at < now()-interval '2 seconds' ORDER BY created_at" | paste -sd, -)
+
+    python3 "$script_dir/load.py" \
+        --base-url "$base_url" \
+        --duration 90 \
+        --rps 2 \
+        --users 10 \
+        --require-switch \
+        --output "$result_dir/cleanup-probe.json" \
+        >"$result_dir/cleanup-probe.log" 2>&1 &
+    load_pid=$!
+    sleep 2
+    compose exec -T -e SNAPSHOT_RETENTION=5s backend /app/kjs sync once \
+        >"$result_dir/cleanup-sync.log" 2>&1
+    changed_sync=$(context_snapshot)
+    set +e
+    wait "$load_pid"
+    probe_rc=$?
+    set -e
+
+    {
+        echo "previous_active=$previous_active"
+        echo "new_active=$changed_sync"
+        echo "expired_before_cleanup=$old_ids"
+        echo "probe_exit_code=$probe_rc"
+        echo "old_snapshot_status=$(curl -sS -o /dev/null -w '%{http_code}' "$base_url/api/v1/catalog?snapshot_id=$previous_active")"
+        echo "new_snapshot_status=$(curl -sS -o /dev/null -w '%{http_code}' "$base_url/api/v1/catalog?snapshot_id=$changed_sync")"
+        echo "remaining_expired=$(psql_db "SELECT count(*) FROM snapshots WHERE id IN (SELECT unnest(string_to_array('$old_ids', ',')::uuid[]))")"
+    } >"$result_dir/fault-cleanup.txt"
+    if [[ "$changed_sync" == "$previous_active" ]]; then
+        echo "cleanup sync did not publish a new snapshot" >&2
+        return 1
+    fi
+    curl -fsS "$base_url/api/v1/catalog?snapshot_id=$previous_active" >/dev/null
+    curl -fsS "$base_url/api/v1/catalog?snapshot_id=$changed_sync" >/dev/null
+    if [[ -n "$old_ids" && "$(psql_db "SELECT count(*) FROM snapshots WHERE id IN (SELECT unnest(string_to_array('$old_ids', ',')::uuid[]))")" != "0" ]]; then
+        echo "retention cleanup did not remove expired snapshots" >&2
         return 1
     fi
 }
@@ -508,6 +564,7 @@ run_sync_expect_failure() {
 
 run_fault_phase() {
     local sid before new_sid run_id state collector_name job
+    run_cleanup_phase
     sid=$(context_snapshot)
     admin_login
 
