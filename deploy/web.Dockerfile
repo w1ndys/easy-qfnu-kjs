@@ -27,6 +27,8 @@ LABEL org.opencontainers.image.title="easy-qfnu-kjs web" \
       org.opencontainers.image.created="${BUILD_TIME}"
 
 COPY deploy/nginx/default.conf /etc/nginx/conf.d/default.conf
+COPY deploy/nginx/locations.conf /etc/nginx/snippets/kjs-app.conf
+COPY deploy/nginx/tls.conf /etc/nginx/tls.conf
 COPY --from=build /src/dist /usr/share/nginx/html
 
 USER 101:101

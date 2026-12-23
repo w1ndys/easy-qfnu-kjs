@@ -70,6 +70,15 @@ tasks:
         docker compose -f deploy/compose.production.yaml
         --env-file deploy/production.env.example config --quiet
 
+  compose-tls-config:
+    desc: Validate production Compose with the Nginx TLS overlay
+    cmds:
+      - >-
+        KJS_ENV_FILE=production.env.example
+        docker compose -f deploy/compose.production.yaml
+        -f deploy/compose.tls.yaml
+        --env-file deploy/production.env.example config --quiet
+
   dev-db:
     desc: Start the development PostgreSQL container
     cmds:
