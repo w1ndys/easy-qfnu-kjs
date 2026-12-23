@@ -20,7 +20,10 @@ import (
 var migrations embed.FS
 
 const syncLock int64 = 749801205
-const cleanupBatchSize = 10000
+const (
+	cleanupBatchSize  = 2000
+	cleanupBatchPause = 10 * time.Millisecond
+)
 
 var ErrBusy = errors.New("sync already running")
 var ErrFinished = errors.New("run not active")
@@ -448,6 +451,15 @@ func (s *Store) Cleanup(ctx context.Context, retention time.Duration) error {
 			}
 			if tag.RowsAffected() == 0 {
 				break
+			}
+			if tag.RowsAffected() == cleanupBatchSize {
+				timer := time.NewTimer(cleanupBatchPause)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return ctx.Err()
+				case <-timer.C:
+				}
 			}
 			if err = ctx.Err(); err != nil {
 				return err

@@ -521,6 +521,10 @@ run_cleanup_phase() {
         echo "cleanup sync did not publish a new snapshot" >&2
         return 1
     fi
+    if [[ "$probe_rc" -ne 0 ]]; then
+        echo "cleanup concurrency probe missed its latency or error target" >&2
+        return 1
+    fi
     curl -fsS "$base_url/api/v1/catalog?snapshot_id=$previous_active" >/dev/null
     curl -fsS "$base_url/api/v1/catalog?snapshot_id=$changed_sync" >/dev/null
     if [[ -n "$old_ids" && "$(psql_db "SELECT count(*) FROM snapshots WHERE id IN (SELECT unnest(string_to_array('$old_ids', ',')::uuid[]))")" != "0" ]]; then

@@ -23,7 +23,7 @@ type Service struct {
 	Now       func() time.Time
 }
 
-const snapshotCleanupTimeout = 60 * time.Second
+const snapshotCleanupTimeout = 90 * time.Second
 
 type failure string
 
