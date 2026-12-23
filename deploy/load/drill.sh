@@ -598,12 +598,12 @@ run_fault_phase() {
         >"$result_dir/fault-kill-collector.log" 2>&1 &
     job=$!
     local collector_running=0
-    for attempt in $(seq 1 40); do
+    for attempt in $(seq 1 80); do
         if [[ "$(psql_db "SELECT state FROM sync_runs ORDER BY started_at DESC LIMIT 1")" == running ]]; then
             collector_running=1
             break
         fi
-        if ! docker inspect "$collector_name" >/dev/null 2>&1; then
+        if ! kill -0 "$job" 2>/dev/null; then
             break
         fi
         sleep 0.25
