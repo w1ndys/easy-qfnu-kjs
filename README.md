@@ -7,6 +7,9 @@
 - [首个空教室查询页与本地预览](specs/05-public-web/first-query.md)
 - [单大节空闲教室 API 与本地验收](specs/04-query-api/available-rooms.md)
 - [后端同步运行说明](docs/backend-sync.md)：配置、OCR 协议、维护命令与验证边界。
+- [运行与维护手册](docs/operations.md)：入口使用、首次部署、TLS、同步、备份恢复与升级回退。
+- [生产交付验收记录](specs/08-production/acceptance.md)：O01–O08 证据、已验收范围与未验证边界。
+- [上线待决清单](specs/08-production/go-live-checklist.md)：上线前必须确认、执行和授权的项目；当前不可直接上线。
 - [完整 PRD 草案](docs/prd.md)：已确认需求、首版产品规则建议、验收与待确认项。
 - [8 阶段 spec 路线](specs/README.md)：每阶段的需求、设计、任务和退出条件。
 - [同步讨论记录](docs/sync-scope.md)：本轮需求与接口核对的来源记录。
