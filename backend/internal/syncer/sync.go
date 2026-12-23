@@ -23,6 +23,8 @@ type Service struct {
 	Now       func() time.Time
 }
 
+const snapshotCleanupTimeout = 90 * time.Second
+
 type failure string
 
 func (f failure) Error() string { return string(f) }
@@ -260,7 +262,7 @@ func (s *Service) execute(parent context.Context, lease *store.Lease, id string)
 		return err
 	}
 	// Publication is already committed: a cleanup problem must not misreport a successful run as failed.
-	cleanCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	cleanCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), snapshotCleanupTimeout)
 	defer stop()
 	if s.Config.Retention > 0 {
 		if e := s.Store.Cleanup(cleanCtx, s.Config.Retention); e != nil {

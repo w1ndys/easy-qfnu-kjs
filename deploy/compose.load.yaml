@@ -1,0 +1,23 @@
+services:
+  fake-upstream:
+    image: python:3.12-slim
+    restart: "no"
+    command: ["python", "/load/fake_upstream.py"]
+    volumes:
+      - ./load/fake_upstream.py:/load/fake_upstream.py:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/__stats')"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - internal
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

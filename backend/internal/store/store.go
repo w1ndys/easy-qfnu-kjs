@@ -20,6 +20,10 @@ import (
 var migrations embed.FS
 
 const syncLock int64 = 749801205
+const (
+	cleanupBatchSize  = 2000
+	cleanupBatchPause = 10 * time.Millisecond
+)
 
 var ErrBusy = errors.New("sync already running")
 var ErrFinished = errors.New("run not active")
@@ -394,8 +398,80 @@ func (s *Store) Status(ctx context.Context) (json.RawMessage, error) {
 	return b, e
 }
 func (s *Store) Cleanup(ctx context.Context, retention time.Duration) error {
-	_, e := s.Pool.Exec(ctx, `DELETE FROM snapshots s WHERE s.id NOT IN (SELECT snapshot_id FROM active_snapshot) AND ((s.state='superseded' AND s.replaced_at<now()-$1::interval) OR (s.state='candidate' AND s.created_at<now()-$1::interval)) AND NOT EXISTS(SELECT 1 FROM sync_runs r WHERE r.id=s.id AND r.state='running')`, fmt.Sprintf("%f seconds", retention.Seconds()))
-	return e
+	retentionSeconds := fmt.Sprintf("%f seconds", retention.Seconds())
+	if _, err := s.Pool.Exec(ctx, `
+		UPDATE snapshots s
+		SET state='deleting'
+		WHERE s.id NOT IN (SELECT snapshot_id FROM active_snapshot)
+		  AND (
+		      (s.state='superseded' AND s.replaced_at<now()-$1::interval)
+		      OR (s.state='candidate' AND s.created_at<now()-$1::interval)
+		  )
+		  AND NOT EXISTS (
+		      SELECT 1 FROM sync_runs r WHERE r.id=s.id AND r.state='running'
+		  )`, retentionSeconds); err != nil {
+		return err
+	}
+
+	rows, err := s.Pool.Query(ctx, `
+		SELECT id::text FROM snapshots
+		WHERE state='deleting'
+		ORDER BY created_at`)
+	if err != nil {
+		return err
+	}
+	var snapshotIDs []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		snapshotIDs = append(snapshotIDs, id)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	for _, id := range snapshotIDs {
+		for {
+			tag, err := s.Pool.Exec(ctx, `
+				WITH victims AS (
+				    SELECT id FROM observations
+				    WHERE snapshot_id=$1::uuid
+				    ORDER BY id
+				    LIMIT $2
+				)
+				DELETE FROM observations
+				WHERE id IN (SELECT id FROM victims)`, id, cleanupBatchSize)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				break
+			}
+			if tag.RowsAffected() == cleanupBatchSize {
+				timer := time.NewTimer(cleanupBatchPause)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return ctx.Err()
+				case <-timer.C:
+				}
+			}
+			if err = ctx.Err(); err != nil {
+				return err
+			}
+		}
+		if _, err = s.Pool.Exec(ctx, `
+			DELETE FROM snapshots
+			WHERE id=$1::uuid AND state='deleting'`, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 func SortedOptions(options []upstream.Option) []upstream.Option {
 	out := append([]upstream.Option(nil), options...)

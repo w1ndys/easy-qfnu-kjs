@@ -178,6 +178,10 @@ func TestFullSyncPublicationAndFailureIsolation(t *testing.T) {
 	if active(t, s) != partialID || scalar(t, s, "SELECT count(*) FROM observations WHERE snapshot_id=$1", partialID) != 49 {
 		t.Fatal("cleanup damaged active snapshot")
 	}
+	if scalar(t, s, "SELECT count(*) FROM snapshots WHERE id<>$1", partialID) != 0 ||
+		scalar(t, s, "SELECT count(*) FROM observations WHERE snapshot_id<>$1", partialID) != 0 {
+		t.Fatal("cleanup retained expired snapshots")
+	}
 }
 func TestCancelMutualExclusionAndRestart(t *testing.T) {
 	s := testdb.Open(t)
@@ -241,6 +245,33 @@ func TestCancelMutualExclusionAndRestart(t *testing.T) {
 		t.Fatal("restart reconciliation")
 	}
 }
+
+func TestCleanupResumesDeletingSnapshot(t *testing.T) {
+	s := testdb.Open(t)
+	ctx := context.Background()
+	first, e := service(s, &fakeSource{}).Run(ctx, "test")
+	if e != nil {
+		t.Fatal(e)
+	}
+	second, e := service(s, &fakeSource{}).Run(ctx, "test")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.Pool.Exec(ctx, `UPDATE snapshots SET state='deleting' WHERE id=$1`, first); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.Cleanup(ctx, time.Hour); e != nil {
+		t.Fatal(e)
+	}
+	if scalar(t, s, "SELECT count(*) FROM snapshots WHERE id=$1", first) != 0 ||
+		scalar(t, s, "SELECT count(*) FROM observations WHERE snapshot_id=$1", first) != 0 {
+		t.Fatal("deleting snapshot was not resumed")
+	}
+	if active(t, s) != second || scalar(t, s, "SELECT count(*) FROM observations WHERE snapshot_id=$1", second) != 49 {
+		t.Fatal("cleanup damaged active snapshot")
+	}
+}
+
 func TestLostLockCannotPublish(t *testing.T) {
 	s := testdb.Open(t)
 	ctx, cancel := context.WithCancel(context.Background())

@@ -217,6 +217,12 @@ func TestAvailableRoomsPostgres(t *testing.T) {
 	assertContext(nextID)
 	assertRooms(availableRoomsURL+fixtureID, wantRooms)
 	assertRooms(campusRoomsURL+fixtureID, campusRooms)
+	if _, err := s.Pool.Exec(t.Context(), `UPDATE snapshots SET state = 'deleting' WHERE id = $1`, fixtureID); err != nil {
+		t.Fatal(err)
+	}
+	assertQueryError(t, mux, availableRoomsURL+fixtureID, http.StatusGone, SnapshotExpired)
+	assertQueryError(t, mux, campusRoomsURL+fixtureID, http.StatusGone, SnapshotExpired)
+	assertQueryError(t, mux, catalogURL+fixtureID, http.StatusGone, SnapshotExpired)
 	if _, err := s.Pool.Exec(t.Context(), `DELETE FROM snapshots WHERE id = $1`, fixtureID); err != nil {
 		t.Fatal(err)
 	}
